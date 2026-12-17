@@ -1,0 +1,63 @@
+@import "tailwindcss";
+@custom-variant dark (&:where(.dark, .dark *));
+
+@theme {
+  --font-sans: "Be Vietnam Pro", ui-sans-serif, system-ui, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
+  --color-bg-deep: #070b06;
+  --color-bg-card: #111a10;
+  --color-bg-elevated: #172416;
+  --color-brand-green: #8bc53f;
+  --color-brand-gold: #f2c94c;
+}
+
+@layer base {
+  html,
+  body {
+    font-family: var(--font-sans);
+    background-color: #070b06;
+    color: #eef5ea;
+  }
+}
+
+@keyframes pulse-wave {
+  0%,
+  100% {
+    opacity: 0.45;
+    transform: scaleY(0.88);
+  }
+  50% {
+    opacity: 1;
+    transform: scaleY(1.08);
+  }
+}
+
+.animate-live-wave {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: pulse-wave 1.3s ease-in-out infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .animate-live-wave {
+    animation: none;
+  }
+}
+
+::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+
+::-webkit-scrollbar-track {
+  background: #070b06;
+}
+
+::-webkit-scrollbar-thumb {
+  background: #22351f;
+  border-radius: 9999px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: #8bc53f;
+}

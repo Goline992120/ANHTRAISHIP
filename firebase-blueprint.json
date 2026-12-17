@@ -1,0 +1,414 @@
+{
+  "entities": {
+    "StaffMember": {
+      "title": "StaffMember",
+      "description": "Operational profile and RBAC role for dispatch center admins, dispatchers, and drivers.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "description": "Firebase Auth UID of the staff member.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "displayName": {
+          "type": "string",
+          "description": "Full display name of the staff member.",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "role": {
+          "type": "string",
+          "enum": ["admin", "dispatcher", "driver"],
+          "description": "Access role inside the dispatch center."
+        },
+        "availability": {
+          "type": "string",
+          "enum": ["online", "busy", "offline"],
+          "description": "Current shift availability status."
+        },
+        "vehicleLabel": {
+          "type": "string",
+          "description": "Vehicle model or license plate for drivers.",
+          "minLength": 0,
+          "maxLength": 60
+        },
+        "zone": {
+          "type": "string",
+          "description": "Primary service zone in Rach Gia.",
+          "minLength": 0,
+          "maxLength": 80
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when staff record was created."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when staff record was last updated."
+        }
+      },
+      "required": ["uid", "displayName", "role", "availability", "vehicleLabel", "zone", "createdAt", "updatedAt"]
+    },
+    "StaffPrivateContact": {
+      "title": "StaffPrivateContact",
+      "description": "Isolated PII contact record for a staff member.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "phone": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 24
+        },
+        "email": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 120
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["uid", "phone", "email", "updatedAt"]
+    },
+    "AccessRequest": {
+      "title": "AccessRequest",
+      "description": "Onboarding request submitted by a signed-in user waiting for admin role approval.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "displayName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "requestedRole": {
+          "type": "string",
+          "enum": ["dispatcher", "driver"]
+        },
+        "vehicleLabel": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 60
+        },
+        "phone": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 24
+        },
+        "note": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 200
+        },
+        "status": {
+          "type": "string",
+          "enum": ["pending", "approved", "rejected"]
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["uid", "displayName", "requestedRole", "vehicleLabel", "phone", "note", "status", "createdAt", "updatedAt"]
+    },
+    "PricingSettings": {
+      "title": "PricingSettings",
+      "description": "Shared shipping tariff and dispatch contact configuration.",
+      "type": "object",
+      "properties": {
+        "under3KmFee": { "type": "number" },
+        "baseFee": { "type": "number" },
+        "suburbanFee": { "type": "number" },
+        "baseKm": { "type": "number" },
+        "perKmFee": { "type": "number" },
+        "nightEarlySurcharge": { "type": "number" },
+        "fragileSurcharge": { "type": "number" },
+        "hotLiquidSurcharge": { "type": "number" },
+        "bulkySurcharge": { "type": "number" },
+        "zaloPhone": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 20
+        },
+        "zaloGroupUrl": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 180
+        },
+        "companyName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "updatedBy": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "baseFee",
+        "baseKm",
+        "perKmFee",
+        "nightEarlySurcharge",
+        "fragileSurcharge",
+        "hotLiquidSurcharge",
+        "bulkySurcharge",
+        "zaloPhone",
+        "companyName",
+        "updatedBy",
+        "updatedAt"
+      ]
+    },
+    "DispatchOrder": {
+      "title": "DispatchOrder",
+      "description": "Real-time delivery order created by dispatchers and fulfilled by drivers.",
+      "type": "object",
+      "properties": {
+        "orderCode": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 24,
+          "pattern": "^[A-Z0-9\\-]+$"
+        },
+        "customerName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "customerPhone": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 20
+        },
+        "pickupAddress": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 180
+        },
+        "dropoffAddress": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 180
+        },
+        "goodsNote": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 300
+        },
+        "serviceType": {
+          "type": "string",
+          "enum": [
+            "express_delivery",
+            "buy_for_me",
+            "topup_store_link",
+            "food_drink",
+            "cod_merchant",
+            "port_airport_errand",
+            "interdistrict",
+            "designated_driver_car",
+            "designated_driver_bike",
+            "province_trip"
+          ]
+        },
+        "serviceArea": {
+          "type": "string",
+          "enum": ["urban", "suburban"],
+          "description": "Whether the order falls under urban Rach Gia or suburban tariff."
+        },
+        "distanceKm": { "type": "number" },
+        "timeSlot": {
+          "type": "string",
+          "enum": ["standard", "night_early"]
+        },
+        "riskLevel": {
+          "type": "string",
+          "enum": ["standard", "fragile", "hot_liquid", "bulky"]
+        },
+        "baseFee": { "type": "number" },
+        "extraKmFee": { "type": "number" },
+        "timeSurcharge": { "type": "number" },
+        "goodsSurcharge": { "type": "number" },
+        "shippingTotal": { "type": "number" },
+        "codAmount": { "type": "number" },
+        "grandTotal": { "type": "number" },
+        "status": {
+          "type": "string",
+          "enum": ["pending_assign", "assigned", "picked_up", "delivering", "delivered", "cancelled"]
+        },
+        "priority": {
+          "type": "string",
+          "enum": ["priority", "other"],
+          "description": "Dispatch priority classification (priority vs other) for Zalo driver group dispatch."
+        },
+        "assignedDriverId": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 128
+        },
+        "assignedDriverName": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 80
+        },
+        "driverNote": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 200
+        },
+        "codSettled": { "type": "boolean" },
+        "createdByUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "createdByName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "orderCode",
+        "customerName",
+        "customerPhone",
+        "pickupAddress",
+        "dropoffAddress",
+        "goodsNote",
+        "serviceType",
+        "distanceKm",
+        "timeSlot",
+        "riskLevel",
+        "baseFee",
+        "extraKmFee",
+        "timeSurcharge",
+        "goodsSurcharge",
+        "shippingTotal",
+        "codAmount",
+        "grandTotal",
+        "status",
+        "assignedDriverId",
+        "assignedDriverName",
+        "driverNote",
+        "codSettled",
+        "createdByUid",
+        "createdByName",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "CodSettlement": {
+      "title": "CodSettlement",
+      "description": "Immutable end-of-day COD reconciliation receipt for a driver.",
+      "type": "object",
+      "properties": {
+        "driverUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "driverName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "orderCount": { "type": "number" },
+        "totalShippingFee": { "type": "number" },
+        "totalCodCollected": { "type": "number" },
+        "netAmountHandedOver": { "type": "number" },
+        "note": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 200
+        },
+        "settledByUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "settledByName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "driverUid",
+        "driverName",
+        "orderCount",
+        "totalShippingFee",
+        "totalCodCollected",
+        "netAmountHandedOver",
+        "note",
+        "settledByUid",
+        "settledByName",
+        "createdAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/staff/{userId}": {
+      "schema": { "$ref": "#/entities/StaffMember" },
+      "description": "Operational staff roster and RBAC roles."
+    },
+    "/staff/{userId}/private/{docId}": {
+      "schema": { "$ref": "#/entities/StaffPrivateContact" },
+      "description": "Isolated PII contact information for staff."
+    },
+    "/accessRequests/{userId}": {
+      "schema": { "$ref": "#/entities/AccessRequest" },
+      "description": "Pending staff/driver onboarding requests."
+    },
+    "/settings/{settingId}": {
+      "schema": { "$ref": "#/entities/PricingSettings" },
+      "description": "Shared dispatch center pricing and Zalo settings."
+    },
+    "/orders/{orderId}": {
+      "schema": { "$ref": "#/entities/DispatchOrder" },
+      "description": "Live dispatch orders across dispatchers and drivers."
+    },
+    "/codSettlements/{settlementId}": {
+      "schema": { "$ref": "#/entities/CodSettlement" },
+      "description": "Immutable driver COD reconciliation receipts."
+    }
+  }
+}

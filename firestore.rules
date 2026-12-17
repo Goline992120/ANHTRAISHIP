@@ -1,0 +1,363 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // 1. Global Safety Net: Deny all by default
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // --- Helper Primitives ---
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerified() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isOwner(userId) {
+      return isVerified() && request.auth.uid == userId;
+    }
+
+    function isBootstrapAdmin() {
+      return isVerified() && request.auth.token.email == 'hungsuashow99@gmail.com';
+    }
+
+    function hasStaffDoc() {
+      return exists(/databases/$(database)/documents/staff/$(request.auth.uid));
+    }
+
+    function getStaffRole() {
+      return get(/databases/$(database)/documents/staff/$(request.auth.uid)).data.role;
+    }
+
+    function isAdmin() {
+      return isBootstrapAdmin() || (isVerified() && hasStaffDoc() && getStaffRole() == 'admin');
+    }
+
+    function isDispatcher() {
+      return isVerified() && hasStaffDoc() && getStaffRole() == 'dispatcher';
+    }
+
+    function isDriver() {
+      return isVerified() && hasStaffDoc() && getStaffRole() == 'driver';
+    }
+
+    function isStaff() {
+      return isBootstrapAdmin() || (isVerified() && hasStaffDoc());
+    }
+
+    // --- Validation Blueprints ---
+    function isValidStaffMember(data, targetUid) {
+      return data.keys().hasAll([
+          'uid', 'displayName', 'role', 'availability', 'vehicleLabel', 'zone', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'uid', 'displayName', 'role', 'availability', 'vehicleLabel', 'zone', 'createdAt', 'updatedAt'
+        ])
+        && data.uid == targetUid
+        && isValidId(data.uid)
+        && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 80
+        && data.role in ['admin', 'dispatcher', 'driver']
+        && data.availability in ['online', 'busy', 'offline']
+        && data.vehicleLabel is string && data.vehicleLabel.size() <= 60
+        && data.zone is string && data.zone.size() <= 80
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidStaffPrivateContact(data, targetUid) {
+      return data.keys().hasAll(['uid', 'phone', 'email', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'phone', 'email', 'updatedAt'])
+        && data.uid == targetUid
+        && isValidId(data.uid)
+        && data.phone is string && data.phone.size() <= 24
+        && data.email is string && data.email.size() <= 120
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidAccessRequest(data, targetUid) {
+      return data.keys().hasAll([
+          'uid', 'displayName', 'requestedRole', 'vehicleLabel', 'phone', 'note', 'status', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'uid', 'displayName', 'requestedRole', 'vehicleLabel', 'phone', 'note', 'status', 'createdAt', 'updatedAt'
+        ])
+        && data.uid == targetUid
+        && isValidId(data.uid)
+        && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 80
+        && data.requestedRole in ['dispatcher', 'driver']
+        && data.vehicleLabel is string && data.vehicleLabel.size() <= 60
+        && data.phone is string && data.phone.size() <= 24
+        && data.note is string && data.note.size() <= 200
+        && data.status in ['pending', 'approved', 'rejected']
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidPricingSettings(data) {
+      return data.keys().hasAll([
+          'baseFee', 'baseKm', 'perKmFee', 'nightEarlySurcharge',
+          'fragileSurcharge', 'hotLiquidSurcharge', 'bulkySurcharge',
+          'zaloPhone', 'companyName', 'updatedBy', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'under3KmFee', 'baseFee', 'suburbanFee', 'baseKm', 'perKmFee', 'nightEarlySurcharge',
+          'fragileSurcharge', 'hotLiquidSurcharge', 'bulkySurcharge',
+          'zaloPhone', 'zaloGroupUrl', 'companyName', 'updatedBy', 'updatedAt'
+        ])
+        && (!('under3KmFee' in data) || (data.under3KmFee is number && data.under3KmFee >= 0 && data.under3KmFee <= 1000000))
+        && data.baseFee is number && data.baseFee >= 0 && data.baseFee <= 1000000
+        && (!('suburbanFee' in data) || (data.suburbanFee is number && data.suburbanFee >= 0 && data.suburbanFee <= 1000000))
+        && data.baseKm is number && data.baseKm >= 1 && data.baseKm <= 15
+        && data.perKmFee is number && data.perKmFee >= 0 && data.perKmFee <= 500000
+        && data.nightEarlySurcharge is number && data.nightEarlySurcharge >= 0 && data.nightEarlySurcharge <= 500000
+        && data.fragileSurcharge is number && data.fragileSurcharge >= 0 && data.fragileSurcharge <= 500000
+        && data.hotLiquidSurcharge is number && data.hotLiquidSurcharge >= 0 && data.hotLiquidSurcharge <= 500000
+        && data.bulkySurcharge is number && data.bulkySurcharge >= 0 && data.bulkySurcharge <= 500000
+        && data.zaloPhone is string && data.zaloPhone.size() >= 1 && data.zaloPhone.size() <= 20
+        && (!('zaloGroupUrl' in data) || (data.zaloGroupUrl is string && data.zaloGroupUrl.size() <= 180))
+        && data.companyName is string && data.companyName.size() >= 1 && data.companyName.size() <= 80
+        && data.updatedBy is string && isValidId(data.updatedBy)
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidOrder(data) {
+      return data.keys().hasAll([
+          'orderCode', 'customerName', 'customerPhone', 'pickupAddress', 'dropoffAddress',
+          'goodsNote', 'serviceType', 'distanceKm', 'timeSlot', 'riskLevel',
+          'baseFee', 'extraKmFee', 'timeSurcharge', 'goodsSurcharge',
+          'shippingTotal', 'codAmount', 'grandTotal',
+          'status', 'assignedDriverId', 'assignedDriverName', 'driverNote',
+          'codSettled', 'createdByUid', 'createdByName', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'orderCode', 'customerName', 'customerPhone', 'pickupAddress', 'dropoffAddress',
+          'goodsNote', 'serviceType', 'serviceArea', 'distanceKm', 'timeSlot', 'riskLevel',
+          'baseFee', 'extraKmFee', 'timeSurcharge', 'goodsSurcharge',
+          'shippingTotal', 'codAmount', 'grandTotal',
+          'status', 'priority', 'assignedDriverId', 'assignedDriverName', 'driverNote',
+          'codSettled', 'createdByUid', 'createdByName', 'createdAt', 'updatedAt'
+        ])
+        && data.orderCode is string && data.orderCode.size() >= 3 && data.orderCode.size() <= 24 && data.orderCode.matches('^[A-Z0-9\\-]+$')
+        && data.customerName is string && data.customerName.size() >= 1 && data.customerName.size() <= 80
+        && data.customerPhone is string && data.customerPhone.size() <= 20
+        && data.pickupAddress is string && data.pickupAddress.size() >= 1 && data.pickupAddress.size() <= 180
+        && data.dropoffAddress is string && data.dropoffAddress.size() >= 1 && data.dropoffAddress.size() <= 180
+        && data.goodsNote is string && data.goodsNote.size() <= 300
+        && data.serviceType in [
+          'express_delivery', 'buy_for_me', 'topup_store_link', 'food_drink',
+          'cod_merchant', 'port_airport_errand', 'interdistrict',
+          'designated_driver_car', 'designated_driver_bike', 'province_trip'
+        ]
+        && (!('serviceArea' in data) || data.serviceArea in ['urban', 'suburban'])
+        && data.distanceKm is number && data.distanceKm >= 1 && data.distanceKm <= 50
+        && data.timeSlot in ['standard', 'night_early']
+        && data.riskLevel in ['standard', 'fragile', 'hot_liquid', 'bulky']
+        && data.baseFee is number && data.baseFee >= 0 && data.baseFee <= 5000000
+        && data.extraKmFee is number && data.extraKmFee >= 0 && data.extraKmFee <= 5000000
+        && data.timeSurcharge is number && data.timeSurcharge >= 0 && data.timeSurcharge <= 5000000
+        && data.goodsSurcharge is number && data.goodsSurcharge >= 0 && data.goodsSurcharge <= 5000000
+        && data.shippingTotal is number && data.shippingTotal >= 0 && data.shippingTotal <= 10000000
+        && data.codAmount is number && data.codAmount >= 0 && data.codAmount <= 100000000
+        && data.grandTotal is number && data.grandTotal >= 0 && data.grandTotal <= 110000000
+        && data.status in ['pending_assign', 'assigned', 'picked_up', 'delivering', 'delivered', 'cancelled']
+        && (!('priority' in data) || data.priority in ['priority', 'other'])
+        && data.assignedDriverId is string && data.assignedDriverId.size() <= 128
+        && data.assignedDriverName is string && data.assignedDriverName.size() <= 80
+        && data.driverNote is string && data.driverNote.size() <= 200
+        && data.codSettled is bool
+        && data.createdByUid is string && isValidId(data.createdByUid)
+        && data.createdByName is string && data.createdByName.size() >= 1 && data.createdByName.size() <= 80
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidCodSettlement(data) {
+      return data.keys().hasAll([
+          'driverUid', 'driverName', 'orderCount', 'totalShippingFee',
+          'totalCodCollected', 'netAmountHandedOver', 'note',
+          'settledByUid', 'settledByName', 'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'driverUid', 'driverName', 'orderCount', 'totalShippingFee',
+          'totalCodCollected', 'netAmountHandedOver', 'note',
+          'settledByUid', 'settledByName', 'createdAt'
+        ])
+        && data.driverUid is string && isValidId(data.driverUid)
+        && data.driverName is string && data.driverName.size() >= 1 && data.driverName.size() <= 80
+        && data.orderCount is number && data.orderCount >= 1 && data.orderCount <= 500
+        && data.totalShippingFee is number && data.totalShippingFee >= 0 && data.totalShippingFee <= 100000000
+        && data.totalCodCollected is number && data.totalCodCollected >= 0 && data.totalCodCollected <= 500000000
+        && data.netAmountHandedOver is number && data.netAmountHandedOver >= 0 && data.netAmountHandedOver <= 600000000
+        && data.note is string && data.note.size() <= 200
+        && data.settledByUid is string && isValidId(data.settledByUid)
+        && data.settledByName is string && data.settledByName.size() >= 1 && data.settledByName.size() <= 80
+        && data.createdAt is timestamp;
+    }
+
+    // --- Collection Rules ---
+    match /test/connection {
+      allow get: if isSignedIn();
+    }
+
+    match /staff/{userId} {
+      allow get: if isValidId(userId) && (isOwner(userId) || isStaff());
+      allow list: if isAdmin() || isDispatcher() || (isDriver() && resource.data.uid == request.auth.uid);
+      allow create: if isVerified() && isValidId(userId)
+        && isValidStaffMember(incoming(), userId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && (isAdmin() || (isBootstrapAdmin() && userId == request.auth.uid));
+      allow update: if isVerified() && isValidId(userId)
+        && isValidStaffMember(incoming(), userId)
+        && incoming().uid == existing().uid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin()
+          || (
+            isOwner(userId)
+            && incoming().role == existing().role
+            && incoming().diff(existing()).affectedKeys().hasOnly(['availability', 'vehicleLabel', 'zone', 'displayName', 'updatedAt'])
+          )
+        );
+      allow delete: if isValidId(userId) && isAdmin() && userId != request.auth.uid;
+
+      match /private/{docId} {
+        allow get: if isValidId(userId) && isValidId(docId) && (isOwner(userId) || isAdmin() || isDispatcher());
+        allow list: if false;
+        allow create, update: if isValidId(userId) && isValidId(docId)
+          && exists(/databases/$(database)/documents/staff/$(userId))
+          && isValidStaffPrivateContact(incoming(), userId)
+          && incoming().updatedAt == request.time
+          && (isOwner(userId) || isAdmin());
+        allow delete: if isValidId(userId) && isValidId(docId) && isAdmin();
+      }
+    }
+
+    match /accessRequests/{userId} {
+      allow get: if isValidId(userId) && (isOwner(userId) || isAdmin());
+      allow list: if isAdmin() || (isVerified() && resource.data.uid == request.auth.uid);
+      allow create: if isOwner(userId) && isValidId(userId)
+        && isValidAccessRequest(incoming(), userId)
+        && incoming().status == 'pending'
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isVerified() && isValidId(userId)
+        && isValidAccessRequest(incoming(), userId)
+        && incoming().uid == existing().uid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin()
+          || (
+            isOwner(userId)
+            && existing().status == 'pending'
+            && incoming().status == 'pending'
+            && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'requestedRole', 'vehicleLabel', 'phone', 'note', 'updatedAt'])
+          )
+        );
+      allow delete: if isValidId(userId) && (isAdmin() || isOwner(userId));
+    }
+
+    match /settings/{settingId} {
+      allow get: if isValidId(settingId) && isStaff();
+      allow list: if false;
+      allow create, update: if isValidId(settingId)
+        && settingId == 'pricing'
+        && (isAdmin() || isDispatcher())
+        && isValidPricingSettings(incoming())
+        && incoming().updatedBy == request.auth.uid
+        && incoming().updatedAt == request.time;
+      allow delete: if false;
+    }
+
+    match /orders/{orderId} {
+      allow get: if isValidId(orderId) && (
+        isAdmin()
+        || isDispatcher()
+        || (isDriver() && (existing().assignedDriverId == request.auth.uid || existing().status == 'pending_assign'))
+      );
+      allow list: if isAdmin()
+        || isDispatcher()
+        || (isDriver() && (resource.data.assignedDriverId == request.auth.uid || resource.data.status == 'pending_assign'));
+      allow create: if isValidId(orderId)
+        && (isAdmin() || isDispatcher())
+        && isValidOrder(incoming())
+        && incoming().createdByUid == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && incoming().codSettled == false
+        && incoming().priority in ['priority', 'other']
+        && incoming().status in ['pending_assign', 'assigned'];
+      allow update: if isValidId(orderId) && isVerified()
+        && isValidOrder(incoming())
+        && incoming().createdByUid == existing().createdByUid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin()
+          || (
+            isDispatcher()
+            && existing().status != 'cancelled'
+            && !(existing().codSettled == true && incoming().codSettled == false)
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'customerName', 'customerPhone', 'pickupAddress', 'dropoffAddress',
+              'goodsNote', 'serviceType', 'serviceArea', 'distanceKm', 'timeSlot', 'riskLevel',
+              'baseFee', 'extraKmFee', 'timeSurcharge', 'goodsSurcharge',
+              'shippingTotal', 'codAmount', 'grandTotal',
+              'status', 'priority', 'assignedDriverId', 'assignedDriverName',
+              'codSettled', 'updatedAt'
+            ])
+          )
+          || (
+            isDriver()
+            && existing().status == 'pending_assign'
+            && existing().assignedDriverId == ''
+            && incoming().status == 'assigned'
+            && incoming().assignedDriverId == request.auth.uid
+            && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'assignedDriverId', 'assignedDriverName', 'updatedAt'])
+          )
+          || (
+            isDriver()
+            && existing().assignedDriverId == request.auth.uid
+            && !(existing().status in ['delivered', 'cancelled'])
+            && (
+              (existing().status == 'assigned' && incoming().status in ['picked_up', 'cancelled'])
+              || (existing().status == 'picked_up' && incoming().status in ['delivering', 'delivered', 'cancelled'])
+              || (existing().status == 'delivering' && incoming().status in ['delivered', 'cancelled'])
+            )
+            && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'driverNote', 'updatedAt'])
+          )
+        );
+      allow delete: if isValidId(orderId) && isAdmin();
+    }
+
+    match /codSettlements/{settlementId} {
+      allow get: if isValidId(settlementId) && (
+        isAdmin() || isDispatcher() || (isDriver() && existing().driverUid == request.auth.uid)
+      );
+      allow list: if isAdmin() || isDispatcher() || (isDriver() && resource.data.driverUid == request.auth.uid);
+      allow create: if isValidId(settlementId)
+        && (isAdmin() || isDispatcher())
+        && isValidCodSettlement(incoming())
+        && incoming().settledByUid == request.auth.uid
+        && incoming().createdAt == request.time
+        && exists(/databases/$(database)/documents/staff/$(incoming().driverUid));
+      allow update, delete: if false;
+    }
+  }
+}
