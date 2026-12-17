@@ -11,6 +11,10 @@ service cloud.firestore {
       return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
     }
 
+    function isValidPhone(val, maxLen) {
+      return val is string && val.size() <= maxLen && val.matches('^[0-9+\\-\\s().]*$');
+    }
+
     function incoming() {
       return request.resource.data;
     }
@@ -31,6 +35,7 @@ service cloud.firestore {
       return isVerified() && request.auth.uid == userId;
     }
 
+    // HANDOVER: Replace with the buyer's primary verified Admin Google email before going live.
     function isBootstrapAdmin() {
       return isVerified() && request.auth.token.email == 'hungsuashow99@gmail.com';
     }
@@ -83,7 +88,7 @@ service cloud.firestore {
         && data.keys().hasOnly(['uid', 'phone', 'email', 'updatedAt'])
         && data.uid == targetUid
         && isValidId(data.uid)
-        && data.phone is string && data.phone.size() <= 24
+        && isValidPhone(data.phone, 24)
         && data.email is string && data.email.size() <= 120
         && data.updatedAt is timestamp;
     }
@@ -100,7 +105,7 @@ service cloud.firestore {
         && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 80
         && data.requestedRole in ['dispatcher', 'driver']
         && data.vehicleLabel is string && data.vehicleLabel.size() <= 60
-        && data.phone is string && data.phone.size() <= 24
+        && isValidPhone(data.phone, 24)
         && data.note is string && data.note.size() <= 200
         && data.status in ['pending', 'approved', 'rejected']
         && data.createdAt is timestamp
@@ -127,7 +132,7 @@ service cloud.firestore {
         && data.fragileSurcharge is number && data.fragileSurcharge >= 0 && data.fragileSurcharge <= 500000
         && data.hotLiquidSurcharge is number && data.hotLiquidSurcharge >= 0 && data.hotLiquidSurcharge <= 500000
         && data.bulkySurcharge is number && data.bulkySurcharge >= 0 && data.bulkySurcharge <= 500000
-        && data.zaloPhone is string && data.zaloPhone.size() >= 1 && data.zaloPhone.size() <= 20
+        && isValidPhone(data.zaloPhone, 20) && data.zaloPhone.size() >= 1
         && (!('zaloGroupUrl' in data) || (data.zaloGroupUrl is string && data.zaloGroupUrl.size() <= 180))
         && data.companyName is string && data.companyName.size() >= 1 && data.companyName.size() <= 80
         && data.updatedBy is string && isValidId(data.updatedBy)
@@ -153,7 +158,7 @@ service cloud.firestore {
         ])
         && data.orderCode is string && data.orderCode.size() >= 3 && data.orderCode.size() <= 24 && data.orderCode.matches('^[A-Z0-9\\-]+$')
         && data.customerName is string && data.customerName.size() >= 1 && data.customerName.size() <= 80
-        && data.customerPhone is string && data.customerPhone.size() <= 20
+        && isValidPhone(data.customerPhone, 20)
         && data.pickupAddress is string && data.pickupAddress.size() >= 1 && data.pickupAddress.size() <= 180
         && data.dropoffAddress is string && data.dropoffAddress.size() >= 1 && data.dropoffAddress.size() <= 180
         && data.goodsNote is string && data.goodsNote.size() <= 300
@@ -173,6 +178,8 @@ service cloud.firestore {
         && data.shippingTotal is number && data.shippingTotal >= 0 && data.shippingTotal <= 10000000
         && data.codAmount is number && data.codAmount >= 0 && data.codAmount <= 100000000
         && data.grandTotal is number && data.grandTotal >= 0 && data.grandTotal <= 110000000
+        && data.shippingTotal == data.baseFee + data.extraKmFee + data.timeSurcharge + data.goodsSurcharge
+        && data.grandTotal == data.shippingTotal + data.codAmount
         && data.status in ['pending_assign', 'assigned', 'picked_up', 'delivering', 'delivered', 'cancelled']
         && (!('priority' in data) || data.priority in ['priority', 'other'])
         && data.assignedDriverId is string && data.assignedDriverId.size() <= 128
@@ -202,9 +209,31 @@ service cloud.firestore {
         && data.totalShippingFee is number && data.totalShippingFee >= 0 && data.totalShippingFee <= 100000000
         && data.totalCodCollected is number && data.totalCodCollected >= 0 && data.totalCodCollected <= 500000000
         && data.netAmountHandedOver is number && data.netAmountHandedOver >= 0 && data.netAmountHandedOver <= 600000000
+        && data.netAmountHandedOver == data.totalShippingFee + data.totalCodCollected
         && data.note is string && data.note.size() <= 200
         && data.settledByUid is string && isValidId(data.settledByUid)
         && data.settledByName is string && data.settledByName.size() >= 1 && data.settledByName.size() <= 80
+        && data.createdAt is timestamp;
+    }
+
+    function isValidAuditLog(data) {
+      return data.keys().hasAll([
+          'action', 'targetType', 'targetId', 'summary',
+          'actorUid', 'actorName', 'actorRole', 'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'action', 'targetType', 'targetId', 'summary',
+          'actorUid', 'actorName', 'actorRole', 'createdAt'
+        ])
+        && data.action in [
+          'order_delete', 'cod_settlement', 'staff_role_change', 'access_approve', 'access_reject'
+        ]
+        && data.targetType in ['order', 'settlement', 'staff', 'accessRequest']
+        && isValidId(data.targetId)
+        && data.summary is string && data.summary.size() >= 1 && data.summary.size() <= 240
+        && isValidId(data.actorUid)
+        && data.actorName is string && data.actorName.size() >= 1 && data.actorName.size() <= 80
+        && data.actorRole in ['admin', 'dispatcher']
         && data.createdAt is timestamp;
     }
 
@@ -312,15 +341,22 @@ service cloud.firestore {
           isAdmin()
           || (
             isDispatcher()
-            && existing().status != 'cancelled'
-            && !(existing().codSettled == true && incoming().codSettled == false)
+            && existing().status == 'delivered'
+            && existing().codSettled == false
+            && incoming().codSettled == true
+            && incoming().diff(existing()).affectedKeys().hasOnly(['codSettled', 'updatedAt'])
+          )
+          || (
+            isDispatcher()
+            && existing().status in ['pending_assign', 'assigned', 'picked_up', 'delivering']
+            && incoming().codSettled == false
             && incoming().diff(existing()).affectedKeys().hasOnly([
               'customerName', 'customerPhone', 'pickupAddress', 'dropoffAddress',
               'goodsNote', 'serviceType', 'serviceArea', 'distanceKm', 'timeSlot', 'riskLevel',
               'baseFee', 'extraKmFee', 'timeSurcharge', 'goodsSurcharge',
               'shippingTotal', 'codAmount', 'grandTotal',
               'status', 'priority', 'assignedDriverId', 'assignedDriverName',
-              'codSettled', 'updatedAt'
+              'updatedAt'
             ])
           )
           || (
@@ -357,6 +393,20 @@ service cloud.firestore {
         && incoming().settledByUid == request.auth.uid
         && incoming().createdAt == request.time
         && exists(/databases/$(database)/documents/staff/$(incoming().driverUid));
+      allow update, delete: if false;
+    }
+
+    match /auditLogs/{logId} {
+      allow get: if isValidId(logId) && isAdmin();
+      allow list: if isAdmin();
+      allow create: if isValidId(logId)
+        && isValidAuditLog(incoming())
+        && incoming().actorUid == request.auth.uid
+        && incoming().createdAt == request.time
+        && (
+          (isAdmin() && incoming().actorRole == 'admin')
+          || (isDispatcher() && incoming().actorRole == 'dispatcher' && incoming().action == 'cod_settlement')
+        );
       allow update, delete: if false;
     }
   }

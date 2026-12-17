@@ -186,6 +186,27 @@ export interface CodSettlement {
   createdAtMs: number;
 }
 
+export type AuditAction =
+  | 'order_delete'
+  | 'cod_settlement'
+  | 'staff_role_change'
+  | 'access_approve'
+  | 'access_reject';
+
+export type AuditTargetType = 'order' | 'settlement' | 'staff' | 'accessRequest';
+
+export interface AuditLogEntry {
+  id: string;
+  action: AuditAction;
+  targetType: AuditTargetType;
+  targetId: string;
+  summary: string;
+  actorUid: string;
+  actorName: string;
+  actorRole: 'admin' | 'dispatcher';
+  createdAtMs: number;
+}
+
 export interface LiveMessage {
   id: string;
   role: 'user' | 'gemini' | 'system';

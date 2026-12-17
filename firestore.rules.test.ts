@@ -1,109 +1,191 @@
 /**
- * Security Rules Test Specification (Dirty Dozen Verification)
+ * Security Rules Test Specification (Adversarial & Positive Cases)
  * Reference specification for @firebase/rules-unit-testing against firestore.rules.
  */
 
-export interface DirtyDozenCase {
+export interface SecurityRuleTestCase {
   id: string;
   description: string;
+  actorRole: 'unauthenticated' | 'driver' | 'dispatcher' | 'admin';
   collectionPath: string;
   operation: 'create' | 'update' | 'get' | 'list' | 'delete';
-  expected: 'PERMISSION_DENIED';
+  expected: 'ALLOW' | 'PERMISSION_DENIED';
   payload?: Record<string, unknown>;
 }
 
-export const DIRTY_DOZEN_CASES: DirtyDozenCase[] = [
+export const SECURITY_RULE_TEST_CASES: SecurityRuleTestCase[] = [
   {
-    id: 'DD-01',
+    id: 'SEC-01',
     description: 'Non-admin attempts self-assignment to admin in /staff/{uid}',
+    actorRole: 'driver',
     collectionPath: '/staff/driver123',
     operation: 'create',
     expected: 'PERMISSION_DENIED',
     payload: { uid: 'driver123', role: 'admin', displayName: 'Attacker' },
   },
   {
-    id: 'DD-02',
+    id: 'SEC-02',
     description: 'Unverified email user attempts pricing update',
+    actorRole: 'unauthenticated',
     collectionPath: '/settings/pricing',
     operation: 'update',
     expected: 'PERMISSION_DENIED',
     payload: { baseFee: 0 },
   },
   {
-    id: 'DD-03',
+    id: 'SEC-03',
     description: 'Driver attempts reading another driver private contact PII',
+    actorRole: 'driver',
     collectionPath: '/staff/otherDriver/private/contact',
     operation: 'get',
     expected: 'PERMISSION_DENIED',
   },
   {
-    id: 'DD-04',
+    id: 'SEC-04',
     description: 'Order create includes shadow ghost field isFree',
+    actorRole: 'dispatcher',
     collectionPath: '/orders/ord_shadow',
     operation: 'create',
     expected: 'PERMISSION_DENIED',
     payload: { orderCode: 'RG-999', isFree: true },
   },
   {
-    id: 'DD-05',
+    id: 'SEC-05',
     description: 'Driver attempts modifying codAmount and codSettled on assigned order',
+    actorRole: 'driver',
     collectionPath: '/orders/ord_1',
     operation: 'update',
     expected: 'PERMISSION_DENIED',
     payload: { codAmount: 0, codSettled: true },
   },
   {
-    id: 'DD-06',
+    id: 'SEC-06',
     description: 'Driver attempts mutating terminal delivered order',
+    actorRole: 'driver',
     collectionPath: '/orders/ord_delivered',
     operation: 'update',
     expected: 'PERMISSION_DENIED',
     payload: { status: 'assigned' },
   },
   {
-    id: 'DD-07',
+    id: 'SEC-07',
     description: 'Driver skips status from assigned directly to delivered',
+    actorRole: 'driver',
     collectionPath: '/orders/ord_assigned',
     operation: 'update',
     expected: 'PERMISSION_DENIED',
     payload: { status: 'delivered' },
   },
   {
-    id: 'DD-08',
+    id: 'SEC-08',
     description: 'Driver executes unscoped list query on /orders',
+    actorRole: 'driver',
     collectionPath: '/orders',
     operation: 'list',
     expected: 'PERMISSION_DENIED',
   },
   {
-    id: 'DD-09',
+    id: 'SEC-09',
     description: 'Invalid document ID with illegal characters',
+    actorRole: 'dispatcher',
     collectionPath: '/orders/bad$id!',
     operation: 'create',
     expected: 'PERMISSION_DENIED',
   },
   {
-    id: 'DD-10',
+    id: 'SEC-10',
     description: 'Order created with client-forged createdAt timestamp',
+    actorRole: 'dispatcher',
     collectionPath: '/orders/ord_time',
     operation: 'create',
     expected: 'PERMISSION_DENIED',
     payload: { createdAt: '2020-01-01T00:00:00Z' },
   },
   {
-    id: 'DD-11',
+    id: 'SEC-11',
     description: 'COD settlement created for non-existent driverUid',
+    actorRole: 'dispatcher',
     collectionPath: '/codSettlements/set_orphan',
     operation: 'create',
     expected: 'PERMISSION_DENIED',
     payload: { driverUid: 'nonExistentDriver' },
   },
   {
-    id: 'DD-12',
+    id: 'SEC-12',
     description: 'Dispatcher attempts updating immutable COD settlement receipt',
+    actorRole: 'dispatcher',
     collectionPath: '/codSettlements/set_1',
     operation: 'update',
     expected: 'PERMISSION_DENIED',
     payload: { totalCodCollected: 0 },
+  },
+  {
+    id: 'SEC-13',
+    description: 'Dispatcher creates order with tampered grandTotal not matching shippingTotal + codAmount',
+    actorRole: 'dispatcher',
+    collectionPath: '/orders/ord_bad_math',
+    operation: 'create',
+    expected: 'PERMISSION_DENIED',
+    payload: { baseFee: 120000, extraKmFee: 0, timeSurcharge: 0, goodsSurcharge: 0, shippingTotal: 120000, codAmount: 200000, grandTotal: 50000 },
+  },
+  {
+    id: 'SEC-14',
+    description: 'Dispatcher attempts modifying codAmount on already delivered order',
+    actorRole: 'dispatcher',
+    collectionPath: '/orders/ord_delivered',
+    operation: 'update',
+    expected: 'PERMISSION_DENIED',
+    payload: { codAmount: 0 },
+  },
+  {
+    id: 'SEC-15',
+    description: 'Dispatcher attempts creating admin-only audit log entry or modifying auditLogs',
+    actorRole: 'dispatcher',
+    collectionPath: '/auditLogs/log_forged',
+    operation: 'create',
+    expected: 'PERMISSION_DENIED',
+    payload: { action: 'staff_role_change', actorRole: 'admin' },
+  },
+  {
+    id: 'SEC-16',
+    description: 'Non-admin attempts listing /auditLogs or deleting audit entries',
+    actorRole: 'driver',
+    collectionPath: '/auditLogs',
+    operation: 'list',
+    expected: 'PERMISSION_DENIED',
+  },
+  {
+    id: 'POS-01',
+    description: 'Dispatcher creates valid order matching exact fee invariant and serverTimestamp()',
+    actorRole: 'dispatcher',
+    collectionPath: '/orders/ord_valid_1',
+    operation: 'create',
+    expected: 'ALLOW',
+    payload: {
+      orderCode: 'RG-2401',
+      baseFee: 120000,
+      extraKmFee: 30000,
+      timeSurcharge: 0,
+      goodsSurcharge: 0,
+      shippingTotal: 150000,
+      codAmount: 100000,
+      grandTotal: 250000,
+      status: 'pending_assign',
+      codSettled: false,
+    },
+  },
+  {
+    id: 'POS-02',
+    description: 'Admin writes and reads immutable audit log for order deletion',
+    actorRole: 'admin',
+    collectionPath: '/auditLogs/log_del_1',
+    operation: 'create',
+    expected: 'ALLOW',
+    payload: {
+      action: 'order_delete',
+      targetType: 'order',
+      targetId: 'ord_valid_1',
+      actorRole: 'admin',
+    },
   },
 ];

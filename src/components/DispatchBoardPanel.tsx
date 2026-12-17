@@ -61,6 +61,10 @@ export const DispatchBoardPanel: React.FC<DispatchBoardPanelProps> = ({
   const [priorityFilter, setPriorityFilter] = useState<PriorityFilter>('all');
   const [searchTerm, setSearchTerm] = useState('');
   const [busyOrderId, setBusyOrderId] = useState<string | null>(null);
+  const [confirmAction, setConfirmAction] = useState<{
+    orderId: string;
+    type: 'cancel' | 'delete';
+  } | null>(null);
 
   const zaloLinks = buildZaloLinks(zaloPhone, zaloGroupUrl);
   const quickTargetUrl = zaloLinks.groupUrl || zaloLinks.directChatUrl;
@@ -354,7 +358,7 @@ export const DispatchBoardPanel: React.FC<DispatchBoardPanelProps> = ({
                     <div className="flex flex-wrap items-center gap-2 text-xs">
                       <button
                         type="button"
-                        disabled={isBusy || ord.status === 'cancelled'}
+                        disabled={isBusy || ord.status === 'delivered' || ord.status === 'cancelled'}
                         title="Bấm để chuyển đổi phân loại Ưu tiên / Khác"
                         onClick={() =>
                           void runAction(ord.id, () =>
@@ -456,15 +460,39 @@ export const DispatchBoardPanel: React.FC<DispatchBoardPanelProps> = ({
                   )}
 
                   {ord.status !== 'delivered' && ord.status !== 'cancelled' && (
-                    <button
-                      type="button"
-                      disabled={isBusy}
-                      onClick={() => void runAction(ord.id, () => onUpdateStatus(ord.id, 'cancelled'))}
-                      className="inline-flex items-center gap-1 whitespace-nowrap rounded-lg border border-red-500/30 bg-red-500/10 px-2.5 py-1.5 text-xs font-semibold text-red-300 hover:bg-red-500/20 disabled:opacity-60"
-                    >
-                      <XCircle className="h-3 w-3" />
-                      Hủy đơn
-                    </button>
+                    confirmAction?.orderId === ord.id && confirmAction.type === 'cancel' ? (
+                      <div className="inline-flex items-center gap-1 rounded-lg border border-red-500/50 bg-red-500/15 px-2 py-1 text-xs">
+                        <span className="font-semibold text-red-200">Xác nhận hủy đơn?</span>
+                        <button
+                          type="button"
+                          disabled={isBusy}
+                          onClick={() => {
+                            setConfirmAction(null);
+                            void runAction(ord.id, () => onUpdateStatus(ord.id, 'cancelled'));
+                          }}
+                          className="rounded bg-red-500 px-2 py-0.5 font-bold text-white hover:brightness-110"
+                        >
+                          Hủy ngay
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setConfirmAction(null)}
+                          className="rounded bg-white/10 px-2 py-0.5 font-semibold text-[#cde0c8] hover:bg-white/20"
+                        >
+                          Đóng
+                        </button>
+                      </div>
+                    ) : (
+                      <button
+                        type="button"
+                        disabled={isBusy}
+                        onClick={() => setConfirmAction({ orderId: ord.id, type: 'cancel' })}
+                        className="inline-flex items-center gap-1 whitespace-nowrap rounded-lg border border-red-500/30 bg-red-500/10 px-2.5 py-1.5 text-xs font-semibold text-red-300 hover:bg-red-500/20 disabled:opacity-60"
+                      >
+                        <XCircle className="h-3 w-3" />
+                        Hủy đơn
+                      </button>
+                    )
                   )}
 
                   <button
@@ -491,15 +519,39 @@ export const DispatchBoardPanel: React.FC<DispatchBoardPanelProps> = ({
                   </a>
 
                   {isAdmin && (
-                    <button
-                      type="button"
-                      disabled={isBusy}
-                      onClick={() => void runAction(ord.id, () => onDeleteOrder(ord.id))}
-                      className="ml-auto inline-flex items-center gap-1 whitespace-nowrap rounded-lg border border-red-500/30 bg-red-500/10 px-2.5 py-1.5 text-xs font-semibold text-red-300 hover:bg-red-500/20 disabled:opacity-60"
-                    >
-                      <Trash2 className="h-3 w-3" />
-                      Xóa
-                    </button>
+                    confirmAction?.orderId === ord.id && confirmAction.type === 'delete' ? (
+                      <div className="ml-auto inline-flex items-center gap-1 rounded-lg border border-red-500/50 bg-red-500/15 px-2 py-1 text-xs">
+                        <span className="font-semibold text-red-200">Xóa vĩnh viễn {ord.orderCode}?</span>
+                        <button
+                          type="button"
+                          disabled={isBusy}
+                          onClick={() => {
+                            setConfirmAction(null);
+                            void runAction(ord.id, () => onDeleteOrder(ord.id));
+                          }}
+                          className="rounded bg-red-500 px-2 py-0.5 font-bold text-white hover:brightness-110"
+                        >
+                          Xác nhận xóa
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setConfirmAction(null)}
+                          className="rounded bg-white/10 px-2 py-0.5 font-semibold text-[#cde0c8] hover:bg-white/20"
+                        >
+                          Hủy
+                        </button>
+                      </div>
+                    ) : (
+                      <button
+                        type="button"
+                        disabled={isBusy}
+                        onClick={() => setConfirmAction({ orderId: ord.id, type: 'delete' })}
+                        className="ml-auto inline-flex items-center gap-1 whitespace-nowrap rounded-lg border border-red-500/30 bg-red-500/10 px-2.5 py-1.5 text-xs font-semibold text-red-300 hover:bg-red-500/20 disabled:opacity-60"
+                      >
+                        <Trash2 className="h-3 w-3" />
+                        Xóa
+                      </button>
+                    )
                   )}
                 </div>
               </article>

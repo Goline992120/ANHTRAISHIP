@@ -135,8 +135,8 @@ export const DraftOrdersPanel: React.FC<DraftOrdersPanelProps> = ({
             <span className="font-bold text-[#eef5ea]">
               Gửi nhanh lên nhóm Zalo cho tài xế đi giao
             </span>
-            <span className="text-[11px] text-[#9cb496]">
-              {zaloLinks.groupUrl ? 'Đích: Nhóm Zalo đã cấu hình' : `Đích: Tin nhắn TK ${zaloLinks.digits}`}
+            <span className="text-[11px] text-[#9cb496] tabular-nums">
+              {zaloLinks.groupUrl ? 'Đích: Nhóm Zalo đã cấu hình' : `Đích: Tin nhắn TK ${zaloLinks.formattedDigits}`}
             </span>
           </div>
           <div className="flex flex-wrap gap-2">

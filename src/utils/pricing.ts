@@ -33,6 +33,70 @@ export const SERVICE_AREA_CATALOG: Record<
   },
 };
 
+const envBrandName = (import.meta.env.VITE_BRAND_NAME || '').trim();
+
+export function normalizePhoneDigits(raw: unknown, fallback = '0942624637'): string {
+  const str = typeof raw === 'string' ? raw.trim() : '';
+  if (!str) return fallback;
+
+  let digits = str.replace(/\D/g, '');
+  if (!digits) return fallback;
+
+  // Deduplicate concatenated copies such as "09426246370942624637"
+  if (digits.length >= 18) {
+    const halfLen = Math.floor(digits.length / 2);
+    if (digits.length % 2 === 0 && digits.slice(0, halfLen) === digits.slice(halfLen)) {
+      digits = digits.slice(0, halfLen);
+    } else {
+      const firstTen = digits.slice(0, 10);
+      if (firstTen.startsWith('0') && digits.startsWith(firstTen + firstTen)) {
+        digits = firstTen;
+      }
+    }
+  }
+
+  // Convert +84 / 84 international prefix into domestic 0-leading format
+  if (digits.startsWith('84') && (digits.length === 11 || digits.length === 12)) {
+    digits = `0${digits.slice(2)}`;
+  }
+
+  // Reject legacy placeholder/previous numbers
+  if (digits === '0912345678' || digits === '0839190963') {
+    return fallback;
+  }
+
+  // Extract a single valid 9-11 digit phone number if trailing digits leaked in
+  if (digits.length > 11) {
+    const vnMatch = digits.match(/0[1-9]\d{8,9}/);
+    digits = vnMatch ? vnMatch[0].slice(0, 10) : digits.slice(0, 10);
+  }
+
+  if (digits.length < 9 || digits.length > 11) {
+    return fallback;
+  }
+
+  return digits;
+}
+
+export function formatPhoneSpacing(raw: string): string {
+  const digits = normalizePhoneDigits(raw, raw.replace(/\D/g, '') || '0942624637');
+  if (digits.length === 10) {
+    return `${digits.slice(0, 4)} ${digits.slice(4, 7)} ${digits.slice(7)}`;
+  }
+  if (digits.length === 11) {
+    return `${digits.slice(0, 4)} ${digits.slice(4, 7)} ${digits.slice(7)}`;
+  }
+  return digits;
+}
+
+const RESOLVED_ORDER_HOTLINE = normalizePhoneDigits(import.meta.env.VITE_HOTLINE_ORDER, '0942624637');
+const RESOLVED_DRIVER_HOTLINE = normalizePhoneDigits(import.meta.env.VITE_HOTLINE_DRIVER, '0763277400');
+const RESOLVED_ZALO_DISPATCH = normalizePhoneDigits(
+  import.meta.env.VITE_DISPATCH_ZALO,
+  RESOLVED_ORDER_HOTLINE
+);
+const RESOLVED_BRAND_NAME = envBrandName || 'ANHTRAISHIP';
+
 export const DEFAULT_PRICING_CONFIG: PricingConfig = {
   under3KmFee: 100000,
   baseFee: 120000,
@@ -46,23 +110,35 @@ export const DEFAULT_PRICING_CONFIG: PricingConfig = {
     hot_liquid: 0,
     bulky: 0,
   },
-  zaloPhone: '0942624637',
+  zaloPhone: RESOLVED_ZALO_DISPATCH,
   zaloGroupUrl: '',
-  companyName: 'ANH TRAI SHIP — Rạch Giá',
+  companyName: `${RESOLVED_BRAND_NAME} — Rạch Giá`,
 };
 
 export const BRAND_CONTACTS = {
-  brandName: 'ANHTRAISHIP',
+  brandName: RESOLVED_BRAND_NAME,
   operatingHours: '07:00 – 00:00 (Lái xe hộ 24/7)',
-  hotlineOrder: '0942624637',
-  hotlineOrderFormatted: '0942 624 637',
-  hotlineDriver: '0763277400',
-  hotlineDriverFormatted: '076 327 7400',
-  dispatchZalo: '0942624637',
+  hotlineOrder: RESOLVED_ORDER_HOTLINE,
+  hotlineOrderFormatted: formatPhoneSpacing(RESOLVED_ORDER_HOTLINE),
+  hotlineDriver: RESOLVED_DRIVER_HOTLINE,
+  hotlineDriverFormatted: formatPhoneSpacing(RESOLVED_DRIVER_HOTLINE),
+  dispatchZalo: RESOLVED_ZALO_DISPATCH,
+  dispatchZaloFormatted: formatPhoneSpacing(RESOLVED_ZALO_DISPATCH),
   tiktokHandle: '@anhtraishiprachgia',
   tiktokUrl: 'https://www.tiktok.com/@anhtraishiprachgia',
   qrImagePath: '/assets/aistudio/image_b19bc2e8.png',
 };
+
+export function sanitizePhoneInput(raw: string, maxLen = 20): string {
+  return raw.replace(/[^0-9+\-\s().]/g, '').slice(0, maxLen);
+}
+
+export function isValidPhoneFormat(raw: string, required = false): boolean {
+  const trimmed = raw.trim();
+  if (!trimmed) return !required;
+  const digits = trimmed.replace(/\D/g, '');
+  return /^[0-9+\-\s().]{8,24}$/.test(trimmed) && digits.length >= 8 && digits.length <= 15;
+}
 
 export const ORDER_PRIORITY_CATALOG: Record<
   OrderPriority,
@@ -322,36 +398,37 @@ export function calculateShippingBreakdown(
     (serviceType === 'interdistrict' || serviceType === 'province_trip' ? 'suburban' : 'urban');
 
   const baseKm = Math.max(3, Math.round(config.baseKm || 5));
-  const perKmFee = Math.max(0, config.perKmFee);
+  const perKmFee = Math.max(0, Math.round(config.perKmFee));
 
-  let baseFee = Math.max(0, config.baseFee);
+  let baseFee = Math.max(0, Math.round(config.baseFee));
   let extraKmCount = 0;
   let tierLabel = '';
 
   if (serviceArea === 'suburban') {
-    baseFee = Math.max(0, config.suburbanFee);
+    baseFee = Math.max(0, Math.round(config.suburbanFee));
     extraKmCount = distanceKm > baseKm ? Math.ceil(distanceKm - baseKm) : 0;
     tierLabel =
       extraKmCount > 0
         ? `Ngoại ô (${formatVnd(baseFee)}/${baseKm}km đầu + ${formatVnd(perKmFee)}/km từ km ${baseKm + 1})`
         : `Ngoại ô trong ${baseKm} km (${formatVnd(baseFee)})`;
   } else if (distanceKm < 3) {
-    baseFee = Math.max(0, config.under3KmFee);
+    baseFee = Math.max(0, Math.round(config.under3KmFee));
     extraKmCount = 0;
     tierLabel = `Nội ô dưới 3 km (${formatVnd(baseFee)})`;
   } else if (distanceKm <= baseKm) {
-    baseFee = Math.max(0, config.baseFee);
+    baseFee = Math.max(0, Math.round(config.baseFee));
     extraKmCount = 0;
     tierLabel = `Nội ô trong ${baseKm} km (${formatVnd(baseFee)})`;
   } else {
-    baseFee = Math.max(0, config.baseFee);
+    baseFee = Math.max(0, Math.round(config.baseFee));
     extraKmCount = Math.ceil(distanceKm - baseKm);
     tierLabel = `Nội ô trên ${baseKm} km (${formatVnd(baseFee)}/${baseKm}km đầu + ${formatVnd(perKmFee)}/km từ km ${baseKm + 1})`;
   }
 
-  const extraKmFee = extraKmCount * perKmFee;
-  const timeSurcharge = timeSlot === 'night_early' ? Math.max(0, config.nightEarlySurcharge) : 0;
-  const goodsSurcharge = Math.max(0, config.surcharges[riskLevel] ?? 0);
+  const extraKmFee = Math.round(extraKmCount * perKmFee);
+  const timeSurcharge =
+    timeSlot === 'night_early' ? Math.max(0, Math.round(config.nightEarlySurcharge)) : 0;
+  const goodsSurcharge = Math.max(0, Math.round(config.surcharges[riskLevel] ?? 0));
   const shippingTotal = baseFee + extraKmFee + timeSurcharge + goodsSurcharge;
   const grandTotal = shippingTotal + codAmount;
 
@@ -377,13 +454,10 @@ export function loadPricingConfig(): PricingConfig {
       const legacyRaw = window.localStorage.getItem(LEGACY_PRICING_STORAGE_KEY);
       if (legacyRaw) {
         const legacy = JSON.parse(legacyRaw) as Partial<PricingConfig>;
-        const migratedZalo =
-          typeof legacy.zaloPhone === 'string' &&
-          legacy.zaloPhone.trim() &&
-          legacy.zaloPhone.trim() !== '0912345678' &&
-          legacy.zaloPhone.trim() !== '0839190963'
-            ? legacy.zaloPhone.trim()
-            : DEFAULT_PRICING_CONFIG.zaloPhone;
+        const migratedZalo = normalizePhoneDigits(
+          legacy.zaloPhone,
+          DEFAULT_PRICING_CONFIG.zaloPhone
+        );
         return {
           ...DEFAULT_PRICING_CONFIG,
           zaloPhone: migratedZalo,
@@ -416,13 +490,7 @@ export function loadPricingConfig(): PricingConfig {
         hot_liquid: parsed.surcharges?.hot_liquid ?? DEFAULT_PRICING_CONFIG.surcharges.hot_liquid,
         bulky: parsed.surcharges?.bulky ?? DEFAULT_PRICING_CONFIG.surcharges.bulky,
       },
-      zaloPhone:
-        typeof parsed.zaloPhone === 'string' &&
-        parsed.zaloPhone.trim() &&
-        parsed.zaloPhone.trim() !== '0912345678' &&
-        parsed.zaloPhone.trim() !== '0839190963'
-          ? parsed.zaloPhone
-          : DEFAULT_PRICING_CONFIG.zaloPhone,
+      zaloPhone: normalizePhoneDigits(parsed.zaloPhone, DEFAULT_PRICING_CONFIG.zaloPhone),
       zaloGroupUrl:
         typeof parsed.zaloGroupUrl === 'string' ? parsed.zaloGroupUrl.trim() : '',
       companyName:
@@ -452,13 +520,14 @@ export function buildZaloLinks(
   zaloGroupUrl?: string
 ): {
   digits: string;
+  formattedDigits: string;
   directChatUrl: string;
   webChatUrl: string;
   profileUrl: string;
   groupUrl: string | null;
 } {
-  const rawDigits = zaloPhone.replace(/\D/g, '');
-  const digits = rawDigits.length >= 9 ? rawDigits : '0942624637';
+  const digits = normalizePhoneDigits(zaloPhone, BRAND_CONTACTS.dispatchZalo);
+  const formattedDigits = formatPhoneSpacing(digits);
   const profileUrl = `https://zalo.me/${digits}`;
   const webChatUrl = 'https://chat.zalo.me/';
   const directChatUrl = profileUrl;
@@ -466,6 +535,7 @@ export function buildZaloLinks(
 
   return {
     digits,
+    formattedDigits,
     directChatUrl,
     webChatUrl,
     profileUrl,
@@ -507,6 +577,11 @@ export function formatOrderMessage(params: {
   const surchargeTotal = params.breakdown.timeSurcharge + params.breakdown.goodsSurcharge;
   const surchargePart = surchargeTotal > 0 ? ` + phụ phí ${formatVnd(surchargeTotal)}` : '';
 
+  const contactLine =
+    BRAND_CONTACTS.dispatchZalo === BRAND_CONTACTS.hotlineOrder
+      ? `Hotline / Zalo: ${BRAND_CONTACTS.hotlineOrderFormatted} · Lái xe hộ 24/7: ${BRAND_CONTACTS.hotlineDriverFormatted}.`
+      : `Hotline: ${BRAND_CONTACTS.hotlineOrderFormatted} · Zalo: ${BRAND_CONTACTS.dispatchZaloFormatted} · Lái xe hộ 24/7: ${BRAND_CONTACTS.hotlineDriverFormatted}.`;
+
   const lines = [
     `${priorityMeta.messageTag} ĐƠN DỊCH VỤ${params.orderCode ? ` #${params.orderCode}` : ''} — ANH TRAI SHIP (RẠCH GIÁ)`,
     `• Phân loại: ${priorityMeta.label}`,
@@ -522,7 +597,7 @@ export function formatOrderMessage(params: {
     `• Tiền COD / Ứng trước: ${formatVnd(params.breakdown.codAmount)}`,
     `TỔNG THU KHÁCH: ${formatVnd(params.breakdown.grandTotal)}`,
     `Bảng giá ANH TRAI SHIP: Dưới 3 km 100.000đ | Trong 5 km 120.000đ | Ngoại ô 150.000đ (+15.000đ/km từ km thứ 6).`,
-    `Hotline / Zalo: ${BRAND_CONTACTS.hotlineOrderFormatted} · Lái xe hộ 24/7: ${BRAND_CONTACTS.hotlineDriverFormatted}.`,
+    contactLine,
   ];
   return lines.join('\n');
 }

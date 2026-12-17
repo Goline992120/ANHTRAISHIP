@@ -31,8 +31,10 @@ import {
   formatOrderMessage,
   formatVnd,
   GOODS_RISK_CATALOG,
+  normalizePhoneDigits,
   ORDER_PRIORITY_CATALOG,
   RACH_GIA_PRESET_ROUTES,
+  sanitizePhoneInput,
   SERVICE_AREA_CATALOG,
   SERVICE_TYPE_CATALOG,
 } from '../utils/pricing';
@@ -276,10 +278,20 @@ export const ShippingCalculator: React.FC<ShippingCalculatorProps> = ({
             <label className="text-xs text-[#9cb496]">
               SĐT Zalo nhận đơn
               <input
-                type="text"
+                type="tel"
+                maxLength={15}
                 value={pricingConfig.zaloPhone}
                 onChange={(e) =>
-                  onUpdatePricingConfig({ ...pricingConfig, zaloPhone: e.target.value })
+                  onUpdatePricingConfig({
+                    ...pricingConfig,
+                    zaloPhone: sanitizePhoneInput(e.target.value, 15),
+                  })
+                }
+                onBlur={() =>
+                  onUpdatePricingConfig({
+                    ...pricingConfig,
+                    zaloPhone: normalizePhoneDigits(pricingConfig.zaloPhone),
+                  })
                 }
                 className="mt-1 w-full rounded-lg border border-white/15 bg-[#111a10] px-2.5 py-1.5 text-xs font-semibold text-[#eef5ea] tabular-nums focus:border-[#8bc53f] focus:outline-none"
               />
@@ -545,9 +557,14 @@ export const ShippingCalculator: React.FC<ShippingCalculatorProps> = ({
               <input
                 type="number"
                 min={0}
+                max={100000000}
                 step={5000}
                 value={codAmount}
-                onChange={(e) => onChangeCodAmount(Math.max(0, Number(e.target.value) || 0))}
+                onChange={(e) =>
+                  onChangeCodAmount(
+                    Math.min(100000000, Math.max(0, Math.round(Number(e.target.value) || 0)))
+                  )
+                }
                 className="mt-1.5 w-full rounded-lg border border-[#f2c94c]/40 bg-[#111a10] px-2.5 py-1.5 text-xs font-bold text-[#f2c94c] tabular-nums focus:outline-none"
               />
             </label>
@@ -564,6 +581,7 @@ export const ShippingCalculator: React.FC<ShippingCalculatorProps> = ({
         <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
           <input
             type="text"
+            maxLength={80}
             value={customerName}
             onChange={(e) => onChangeCustomerName(e.target.value)}
             placeholder="Tên khách hàng / Tên shop..."
@@ -571,13 +589,15 @@ export const ShippingCalculator: React.FC<ShippingCalculatorProps> = ({
           />
           <input
             type="tel"
+            maxLength={20}
             value={customerPhone}
-            onChange={(e) => onChangeCustomerPhone(e.target.value)}
+            onChange={(e) => onChangeCustomerPhone(sanitizePhoneInput(e.target.value, 20))}
             placeholder="Số điện thoại liên hệ..."
             className="rounded-xl border border-white/15 bg-[#070b06] px-3 py-2 text-xs text-[#eef5ea] placeholder-[#687e64] focus:border-[#8bc53f] focus:outline-none"
           />
           <input
             type="text"
+            maxLength={180}
             list="rach-gia-landmarks"
             value={pickupAddress}
             onChange={(e) => onChangePickupAddress(e.target.value)}
@@ -586,6 +606,7 @@ export const ShippingCalculator: React.FC<ShippingCalculatorProps> = ({
           />
           <input
             type="text"
+            maxLength={180}
             list="rach-gia-landmarks"
             value={dropoffAddress}
             onChange={(e) => onChangeDropoffAddress(e.target.value)}
@@ -595,6 +616,7 @@ export const ShippingCalculator: React.FC<ShippingCalculatorProps> = ({
         </div>
         <input
           type="text"
+          maxLength={300}
           value={goodsNote}
           onChange={(e) => onChangeGoodsNote(e.target.value)}
           placeholder="Ghi chú đơn (VD: Gọi trước khi tới, không đá, giao cổng sau)..."
@@ -726,7 +748,9 @@ export const ShippingCalculator: React.FC<ShippingCalculatorProps> = ({
 
         <div className="mt-2 flex flex-wrap items-center justify-between gap-2 text-[11px] text-[#8ea589]">
           <span>
-            TK Zalo nhận đơn: <strong className="text-[#eef5ea] tabular-nums">{zaloLinks.digits}</strong> (tự động mở Zalo qua zalo.me)
+            TK Zalo nhận đơn:{' '}
+            <strong className="text-[#eef5ea] tabular-nums">{zaloLinks.formattedDigits}</strong>{' '}
+            (tự động mở Zalo qua zalo.me/{zaloLinks.digits})
           </span>
           <a
             href={zaloLinks.webChatUrl}

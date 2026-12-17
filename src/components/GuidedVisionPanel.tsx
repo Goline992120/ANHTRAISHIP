@@ -9,6 +9,7 @@ import {
   ScanLine,
   Volume2,
 } from 'lucide-react';
+import { auth } from '../firebase';
 import { GoodsRiskLevel, VisionAnalysisResult } from '../types/shiper';
 import { GOODS_RISK_CATALOG } from '../utils/pricing';
 
@@ -115,13 +116,19 @@ export const GuidedVisionPanel: React.FC<GuidedVisionPanelProps> = ({
     setVisionError(null);
 
     try {
+      const idToken = auth.currentUser ? await auth.currentUser.getIdToken() : '';
+      const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+      if (idToken) {
+        headers.Authorization = `Bearer ${idToken}`;
+      }
+
       const response = await fetch('/api/vision/analyze', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers,
         body: JSON.stringify({
           imageBase64: dataUrl,
           mimeType: 'image/jpeg',
-          packageHint,
+          packageHint: packageHint.trim().slice(0, 200),
         }),
       });
 

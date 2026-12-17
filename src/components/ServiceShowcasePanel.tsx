@@ -15,7 +15,7 @@ import {
   Zap,
 } from 'lucide-react';
 import { OrderPriority, PricingConfig, ServiceAreaType, ServiceTypeId } from '../types/shiper';
-import { BRAND_CONTACTS, buildZaloLinks, formatVnd } from '../utils/pricing';
+import { BRAND_CONTACTS, buildZaloLinks, formatVnd, isValidPhoneFormat, sanitizePhoneInput } from '../utils/pricing';
 
 interface QuickBookingPayload {
   pickupAddress: string;
@@ -65,17 +65,22 @@ export const ServiceShowcasePanel: React.FC<ServiceShowcasePanelProps> = ({
       return;
     }
 
+    if (!isValidPhoneFormat(phone, true)) {
+      setFormError('Số điện thoại không đúng định dạng (cần 8–15 chữ số).');
+      return;
+    }
+
     await onQuickBook({
-      pickupAddress: pickup.trim(),
-      dropoffAddress: dropoff.trim(),
-      customerName: fullname.trim(),
-      customerPhone: phone.trim(),
+      pickupAddress: pickup.trim().slice(0, 180),
+      dropoffAddress: dropoff.trim().slice(0, 180),
+      customerName: fullname.trim().slice(0, 80),
+      customerPhone: phone.trim().slice(0, 20),
       serviceType,
       serviceArea,
       priority,
-      goodsNote: note.trim(),
+      goodsNote: note.trim().slice(0, 300),
     });
-    setSubmittedName(fullname.trim());
+    setSubmittedName(fullname.trim().slice(0, 80));
   };
 
   return (
@@ -177,7 +182,7 @@ export const ServiceShowcasePanel: React.FC<ServiceShowcasePanelProps> = ({
                   onClick={onNotifyZaloOpen}
                   className="font-bold text-[#eef5ea] underline tabular-nums"
                 >
-                  {dispatchZaloLinks.digits}
+                  {dispatchZaloLinks.formattedDigits}
                 </a>
               </p>
             </div>
@@ -199,6 +204,7 @@ export const ServiceShowcasePanel: React.FC<ServiceShowcasePanelProps> = ({
               <input
                 id="qs-pickup"
                 type="text"
+                maxLength={180}
                 value={pickup}
                 onChange={(e) => setPickup(e.target.value)}
                 placeholder="VD: Đường 3/2, Rạch Giá hoặc Quán ăn / Shop..."
@@ -213,6 +219,7 @@ export const ServiceShowcasePanel: React.FC<ServiceShowcasePanelProps> = ({
               <input
                 id="qs-dropoff"
                 type="text"
+                maxLength={180}
                 value={dropoff}
                 onChange={(e) => setDropoff(e.target.value)}
                 placeholder="VD: KĐT Phú Cường, Rạch Sỏi..."
@@ -228,6 +235,7 @@ export const ServiceShowcasePanel: React.FC<ServiceShowcasePanelProps> = ({
                 <input
                   id="qs-name"
                   type="text"
+                  maxLength={80}
                   value={fullname}
                   onChange={(e) => setFullname(e.target.value)}
                   placeholder="Tên của bạn"
@@ -241,8 +249,9 @@ export const ServiceShowcasePanel: React.FC<ServiceShowcasePanelProps> = ({
                 <input
                   id="qs-phone"
                   type="tel"
+                  maxLength={20}
                   value={phone}
-                  onChange={(e) => setPhone(e.target.value)}
+                  onChange={(e) => setPhone(sanitizePhoneInput(e.target.value, 20))}
                   placeholder="0942... / 076..."
                   className="mt-1 w-full rounded-xl border border-white/15 bg-[#070b06] px-3 py-2 text-xs text-[#eef5ea] placeholder-[#687e64] focus:border-[#8bc53f] focus:outline-none"
                 />
@@ -375,7 +384,7 @@ export const ServiceShowcasePanel: React.FC<ServiceShowcasePanelProps> = ({
                     className="inline-flex items-center gap-1 rounded-lg bg-[#8bc53f] px-3 py-1.5 font-bold text-[#070b06] hover:brightness-105"
                   >
                     <MessageSquare className="h-3.5 w-3.5" />
-                    Mở Zalo Tổng đài ({dispatchZaloLinks.digits})
+                    Mở Zalo Tổng đài ({dispatchZaloLinks.formattedDigits})
                   </a>
                   <a
                     href={driverZaloLinks.directChatUrl}

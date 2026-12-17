@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { LogIn, ShieldCheck, UserPlus } from 'lucide-react';
 import { AccessRequest } from '../types/shiper';
+import { BRAND_CONTACTS, isValidPhoneFormat, sanitizePhoneInput } from '../utils/pricing';
 
 interface AccessGatePanelProps {
   isSignedIn: boolean;
@@ -31,6 +32,7 @@ export const AccessGatePanel: React.FC<AccessGatePanelProps> = ({
   const [phone, setPhone] = useState('');
   const [note, setNote] = useState('');
   const [submitting, setSubmitting] = useState(false);
+  const [formError, setFormError] = useState<string | null>(null);
 
   if (!isSignedIn) {
     return (
@@ -39,10 +41,10 @@ export const AccessGatePanel: React.FC<AccessGatePanelProps> = ({
           <ShieldCheck className="h-6 w-6" />
         </div>
         <h2 className="mt-3 text-lg font-extrabold text-[#eef5ea]">
-          Đăng nhập Tổng đài Anh Shiper CuTe
+          Đăng nhập Tổng đài {BRAND_CONTACTS.brandName}
         </h2>
         <p className="mx-auto mt-1.5 max-w-md text-xs leading-relaxed text-[#9cb496]">
-          Đăng nhập bằng tài khoản Google để đồng bộ đơn hàng theo thời gian thực, gán cuốc cho tài xế, cập nhật trạng thái giao và chốt sổ COD cuối ngày.
+          Đăng nhập bằng tài khoản Google đã xác thực để đồng bộ đơn hàng theo thời gian thực, gán cuốc cho tài xế, cập nhật trạng thái giao và chốt sổ COD cuối ngày.
         </p>
         <button
           type="button"
@@ -69,7 +71,7 @@ export const AccessGatePanel: React.FC<AccessGatePanelProps> = ({
         <p className="mt-1.5 text-xs text-[#cde0c8]">
           Tài khoản <strong>{userEmail}</strong> đã gửi đăng ký vai trò{' '}
           <strong>{existingRequest.requestedRole === 'driver' ? 'Tài xế' : 'Tổng đài viên'}</strong>.
-          Vui lòng báo Quản trị viên duyệt quyền trong mục Nhân sự & Phân quyền.
+          Vui lòng báo Quản trị viên duyệt quyền trong mục Đối soát COD &amp; Nhân sự.
         </p>
       </section>
     );
@@ -77,15 +79,25 @@ export const AccessGatePanel: React.FC<AccessGatePanelProps> = ({
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!displayName.trim()) return;
+    setFormError(null);
+    const cleanName = displayName.trim();
+    const cleanPhone = phone.trim();
+    if (cleanName.length < 2 || cleanName.length > 80) {
+      setFormError('Vui lòng nhập họ tên hiển thị từ 2 đến 80 ký tự.');
+      return;
+    }
+    if (!isValidPhoneFormat(cleanPhone, true)) {
+      setFormError('Vui lòng nhập số điện thoại liên hệ hợp lệ (8–15 chữ số).');
+      return;
+    }
     setSubmitting(true);
     try {
       await onSubmitAccessRequest({
-        displayName: displayName.trim(),
+        displayName: cleanName.slice(0, 80),
         requestedRole,
-        vehicleLabel: vehicleLabel.trim(),
-        phone: phone.trim(),
-        note: note.trim(),
+        vehicleLabel: vehicleLabel.trim().slice(0, 60),
+        phone: cleanPhone.slice(0, 24),
+        note: note.trim().slice(0, 200),
       });
     } finally {
       setSubmitting(false);
@@ -112,6 +124,7 @@ export const AccessGatePanel: React.FC<AccessGatePanelProps> = ({
         <input
           type="text"
           required
+          maxLength={80}
           value={displayName}
           onChange={(e) => setDisplayName(e.target.value)}
           placeholder="Họ tên hiển thị (VD: Anh Minh Shipper)..."
@@ -128,13 +141,16 @@ export const AccessGatePanel: React.FC<AccessGatePanelProps> = ({
         </select>
         <input
           type="tel"
+          required
+          maxLength={24}
           value={phone}
-          onChange={(e) => setPhone(e.target.value)}
-          placeholder="Số điện thoại liên hệ..."
+          onChange={(e) => setPhone(sanitizePhoneInput(e.target.value, 24))}
+          placeholder="Số điện thoại liên hệ *"
           className="rounded-xl border border-white/15 bg-[#070b06] px-3 py-2 text-xs text-[#eef5ea] placeholder-[#687e64] focus:border-[#8bc53f] focus:outline-none"
         />
         <input
           type="text"
+          maxLength={60}
           value={vehicleLabel}
           onChange={(e) => setVehicleLabel(e.target.value)}
           placeholder="Biển số xe / Loại xe (VD: 68-B1 123.45 Wave)..."
@@ -142,11 +158,17 @@ export const AccessGatePanel: React.FC<AccessGatePanelProps> = ({
         />
         <input
           type="text"
+          maxLength={200}
           value={note}
           onChange={(e) => setNote(e.target.value)}
           placeholder="Ghi chú thêm (khu vực Rạch Giá thường chạy)..."
           className="rounded-xl border border-white/15 bg-[#070b06] px-3 py-2 text-xs text-[#eef5ea] placeholder-[#687e64] focus:border-[#8bc53f] focus:outline-none sm:col-span-2"
         />
+        {formError && (
+          <p className="rounded-xl border border-red-500/35 bg-red-500/10 px-3 py-2 text-xs text-red-200 sm:col-span-2">
+            {formError}
+          </p>
+        )}
         <button
           type="submit"
           disabled={submitting}

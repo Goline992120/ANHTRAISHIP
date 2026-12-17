@@ -93,12 +93,12 @@ export function pickVietnameseSpeechVoice(voiceId: GeminiVoiceId): SpeechSynthes
 export function buildVietnameseSamplePhrase(voiceId: GeminiVoiceId): string {
   switch (voiceId) {
     case 'Aoede':
-      return 'Xin chào! Anh Shiper CuTe Rạch Giá sẵn sàng nhận đơn từ 7 giờ sáng đến 12 giờ đêm. Cần gì cũng ship tận nơi ạ!';
+      return 'Xin chào! Tổng đài ANHTRAISHIP Rạch Giá sẵn sàng nhận đơn từ 7 giờ sáng đến 12 giờ đêm và lái xe hộ 24 trên 7. Cần gì cũng ship tận nơi ạ!';
     case 'Puck':
-      return 'Alo, Anh Shiper CuTe nghe! Đơn nội ô Rạch Giá lên xe ngay, mở cửa chỉ từ 15 nghìn đồng!';
+      return 'Alo, ANHTRAISHIP nghe! Đơn nội ô dưới 3 ki-lô-mét 100 nghìn, trong 5 ki-lô-mét 120 nghìn đồng!';
     case 'Charon':
       return 'Đã kích hoạt chế độ kiểm tra hàng an toàn. Xin lưu ý bọc chống sốc cho hàng dễ vỡ và cố định hàng cồng kềnh.';
     case 'Kore':
-      return 'Tổng quãng đường 5 ki-lô-mét, phí ship 30 nghìn đồng, cộng tiền ứng trước 150 nghìn, tổng thu 180 nghìn đồng.';
+      return 'Tổng quãng đường 5 ki-lô-mét nội ô, phí dịch vụ 120 nghìn đồng, cộng tiền thu hộ COD 150 nghìn, tổng thu 270 nghìn đồng.';
   }
 }

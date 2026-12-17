@@ -383,6 +383,61 @@
         "settledByName",
         "createdAt"
       ]
+    },
+    "AuditLog": {
+      "title": "AuditLog",
+      "description": "Append-only operational audit trail for sensitive deletions, COD settlements, role updates, and access approvals.",
+      "type": "object",
+      "properties": {
+        "action": {
+          "type": "string",
+          "enum": ["order_delete", "cod_settlement", "staff_role_change", "access_approve", "access_reject"]
+        },
+        "targetType": {
+          "type": "string",
+          "enum": ["order", "settlement", "staff", "accessRequest"]
+        },
+        "targetId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "summary": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 240
+        },
+        "actorUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "actorName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "actorRole": {
+          "type": "string",
+          "enum": ["admin", "dispatcher"]
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "action",
+        "targetType",
+        "targetId",
+        "summary",
+        "actorUid",
+        "actorName",
+        "actorRole",
+        "createdAt"
+      ]
     }
   },
   "firestore": {
@@ -409,6 +464,10 @@
     "/codSettlements/{settlementId}": {
       "schema": { "$ref": "#/entities/CodSettlement" },
       "description": "Immutable driver COD reconciliation receipts."
+    },
+    "/auditLogs/{logId}": {
+      "schema": { "$ref": "#/entities/AuditLog" },
+      "description": "Append-only operational audit logs readable only by admins."
     }
   }
 }

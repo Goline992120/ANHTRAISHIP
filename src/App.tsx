@@ -2,7 +2,6 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { onAuthStateChanged, signInWithPopup, signOut, User } from 'firebase/auth';
 import {
   collection,
-  deleteDoc,
   doc,
   getDoc,
   limit,
@@ -30,6 +29,7 @@ import { VoiceLiveControl } from './components/VoiceLiveControl';
 import { auth, db, googleProvider, handleFirestoreError, OperationType } from './firebase';
 import {
   AccessRequest,
+  AuditLogEntry,
   CodSettlement,
   DispatchOrder,
   DraftOrder,
@@ -56,6 +56,7 @@ import {
 } from './utils/geminiVoice';
 import {
   BRAND_CONTACTS,
+  buildZaloLinks,
   calculateShippingBreakdown,
   clampDistanceKm,
   DEFAULT_PRICING_CONFIG,
@@ -65,12 +66,22 @@ import {
   formatVnd,
   generateOrderCode,
   GOODS_RISK_CATALOG,
+  isValidPhoneFormat,
   loadPricingConfig,
+  normalizePhoneDigits,
   PRICING_STORAGE_KEY,
+  sanitizePhoneInput,
+  sanitizeZaloUrl,
   SERVICE_TYPE_CATALOG,
 } from './utils/pricing';
 
 type WorkspaceTab = 'create' | 'showcase' | 'dispatch' | 'driver' | 'cod_staff';
+
+const BOOTSTRAP_ADMIN_EMAIL = (
+  import.meta.env.VITE_BOOTSTRAP_ADMIN_EMAIL || 'hungsuashow99@gmail.com'
+)
+  .trim()
+  .toLowerCase();
 
 function toMillis(val: unknown): number {
   if (val instanceof Timestamp) return val.toMillis();
@@ -97,6 +108,7 @@ export const App: React.FC = () => {
   const [staffList, setStaffList] = useState<StaffMember[]>([]);
   const [accessRequests, setAccessRequests] = useState<AccessRequest[]>([]);
   const [settlements, setSettlements] = useState<CodSettlement[]>([]);
+  const [auditLogs, setAuditLogs] = useState<AuditLogEntry[]>([]);
 
   // Voice & Live controls
   const [selectedVoice, setSelectedVoice] = useState<GeminiVoiceId>(() => loadSavedVoice());
@@ -124,7 +136,7 @@ export const App: React.FC = () => {
     {
       id: 'welcome-1',
       role: 'gemini',
-      text: 'Chào bạn! ANHTRAISHIP Rạch Giá (Mua hộ, Nạp hộ, Ship 07:00 – 00:00 & Lái xe hộ 24/7 · Hotline 0942 624 637). Nhập đơn, soi hàng hoặc ra lệnh giọng nói ngay nhé!',
+      text: `Chào bạn! ${BRAND_CONTACTS.brandName} Rạch Giá (Mua hộ, Nạp hộ, Ship 07:00 – 00:00 & Lái xe hộ 24/7 · Hotline ${BRAND_CONTACTS.hotlineOrderFormatted}). Nhập đơn, soi hàng hoặc ra lệnh giọng nói ngay nhé!`,
       timestamp: initialClock.timeLabel,
     },
   ]);
@@ -228,6 +240,7 @@ export const App: React.FC = () => {
         setStaffList([]);
         setAccessRequests([]);
         setSettlements([]);
+        setAuditLogs([]);
         setStaffChecked(true);
         return;
       }
@@ -250,8 +263,12 @@ export const App: React.FC = () => {
           if (role === 'driver') {
             setActiveTab('driver');
           }
-        } else if (nextUser.email === 'hungsuashow99@gmail.com' && nextUser.emailVerified) {
-          const displayName = (nextUser.displayName || 'Chủ Tổng đài Anh Shiper CuTe').slice(0, 80);
+        } else if (
+          BOOTSTRAP_ADMIN_EMAIL &&
+          nextUser.email?.toLowerCase() === BOOTSTRAP_ADMIN_EMAIL &&
+          nextUser.emailVerified
+        ) {
+          const displayName = (nextUser.displayName || `Chủ Tổng đài ${BRAND_CONTACTS.brandName}`).slice(0, 80);
           await setDoc(staffRef, {
             uid: nextUser.uid,
             displayName,
@@ -321,10 +338,10 @@ export const App: React.FC = () => {
         const d = snap.data();
         const isLegacyTariff =
           Number(d.baseFee) === 15000 && Number(d.baseKm) === 2 && Number(d.perKmFee) === 5000;
-        const resolvedZalo =
-          d.zaloPhone && String(d.zaloPhone).trim() !== '0839190963'
-            ? String(d.zaloPhone)
-            : DEFAULT_PRICING_CONFIG.zaloPhone;
+        const resolvedZalo = normalizePhoneDigits(
+          d.zaloPhone,
+          DEFAULT_PRICING_CONFIG.zaloPhone
+        );
 
         if (isLegacyTariff) {
           setPricingConfig({
@@ -497,6 +514,36 @@ export const App: React.FC = () => {
               );
             },
             (error) => handleFirestoreError(error, OperationType.LIST, 'accessRequests')
+          )
+        );
+
+        const auditQuery = query(
+          collection(db, 'auditLogs'),
+          orderBy('createdAt', 'desc'),
+          limit(30)
+        );
+        unsubscribers.push(
+          onSnapshot(
+            auditQuery,
+            (snap) => {
+              setAuditLogs(
+                snap.docs.map((docSnap) => {
+                  const a = docSnap.data();
+                  return {
+                    id: docSnap.id,
+                    action: a.action as AuditLogEntry['action'],
+                    targetType: a.targetType as AuditLogEntry['targetType'],
+                    targetId: String(a.targetId || ''),
+                    summary: String(a.summary || ''),
+                    actorUid: String(a.actorUid || ''),
+                    actorName: String(a.actorName || ''),
+                    actorRole: a.actorRole === 'dispatcher' ? 'dispatcher' : 'admin',
+                    createdAtMs: toMillis(a.createdAt),
+                  };
+                })
+              );
+            },
+            (error) => handleFirestoreError(error, OperationType.LIST, 'auditLogs')
           )
         );
       }
@@ -688,19 +735,24 @@ export const App: React.FC = () => {
       }
       pricingSaveTimerRef.current = window.setTimeout(async () => {
         try {
+          const safeZalo = normalizePhoneDigits(
+            nextConfig.zaloPhone,
+            BRAND_CONTACTS.dispatchZalo
+          );
+          const safeGroup = sanitizeZaloUrl(nextConfig.zaloGroupUrl) || '';
           await setDoc(doc(db, 'settings', 'pricing'), {
-            under3KmFee: nextConfig.under3KmFee,
-            baseFee: nextConfig.baseFee,
-            suburbanFee: nextConfig.suburbanFee,
-            baseKm: Math.min(15, Math.max(1, nextConfig.baseKm)),
-            perKmFee: nextConfig.perKmFee,
-            nightEarlySurcharge: nextConfig.nightEarlySurcharge,
-            fragileSurcharge: nextConfig.surcharges.fragile,
-            hotLiquidSurcharge: nextConfig.surcharges.hot_liquid,
-            bulkySurcharge: nextConfig.surcharges.bulky,
-            zaloPhone: (nextConfig.zaloPhone || '0942624637').slice(0, 20),
-            zaloGroupUrl: (nextConfig.zaloGroupUrl || '').trim().slice(0, 180),
-            companyName: (nextConfig.companyName || 'ANH TRAI SHIP — Rạch Giá').slice(0, 80),
+            under3KmFee: Math.min(1000000, Math.max(0, Math.round(nextConfig.under3KmFee))),
+            baseFee: Math.min(1000000, Math.max(0, Math.round(nextConfig.baseFee))),
+            suburbanFee: Math.min(1000000, Math.max(0, Math.round(nextConfig.suburbanFee))),
+            baseKm: Math.min(15, Math.max(1, Math.round(nextConfig.baseKm))),
+            perKmFee: Math.min(500000, Math.max(0, Math.round(nextConfig.perKmFee))),
+            nightEarlySurcharge: Math.min(500000, Math.max(0, Math.round(nextConfig.nightEarlySurcharge))),
+            fragileSurcharge: Math.min(500000, Math.max(0, Math.round(nextConfig.surcharges.fragile))),
+            hotLiquidSurcharge: Math.min(500000, Math.max(0, Math.round(nextConfig.surcharges.hot_liquid))),
+            bulkySurcharge: Math.min(500000, Math.max(0, Math.round(nextConfig.surcharges.bulky))),
+            zaloPhone: safeZalo,
+            zaloGroupUrl: safeGroup.slice(0, 180),
+            companyName: (nextConfig.companyName || `${BRAND_CONTACTS.brandName} — Rạch Giá`).slice(0, 80),
             updatedBy: user.uid,
             updatedAt: serverTimestamp(),
           });
@@ -866,10 +918,23 @@ export const App: React.FC = () => {
 
   const handleDispatchToCloud = async () => {
     if (!user || !currentStaff || !isDispatcherOrAdmin) return;
+    if (!isValidPhoneFormat(customerPhone, false)) {
+      showToast('Số điện thoại khách không đúng định dạng (chỉ nhập số, +, -, dấu cách).');
+      return;
+    }
+
     setIsDispatching(true);
     const orderId = `ord_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
     const orderCode = generateOrderCode();
     const chosenDriver = driversList.find((d) => d.uid === selectedDriverId) ?? null;
+
+    const baseFee = Math.round(breakdown.baseFee);
+    const extraKmFee = Math.round(breakdown.extraKmFee);
+    const timeSurcharge = Math.round(breakdown.timeSurcharge);
+    const goodsSurcharge = Math.round(breakdown.goodsSurcharge);
+    const shippingTotal = baseFee + extraKmFee + timeSurcharge + goodsSurcharge;
+    const safeCod = Math.min(100000000, Math.max(0, Math.round(breakdown.codAmount)));
+    const grandTotal = shippingTotal + safeCod;
 
     try {
       await setDoc(doc(db, 'orders', orderId), {
@@ -884,13 +949,13 @@ export const App: React.FC = () => {
         distanceKm: breakdown.distanceKm,
         timeSlot,
         riskLevel,
-        baseFee: breakdown.baseFee,
-        extraKmFee: breakdown.extraKmFee,
-        timeSurcharge: breakdown.timeSurcharge,
-        goodsSurcharge: breakdown.goodsSurcharge,
-        shippingTotal: breakdown.shippingTotal,
-        codAmount: breakdown.codAmount,
-        grandTotal: breakdown.grandTotal,
+        baseFee,
+        extraKmFee,
+        timeSurcharge,
+        goodsSurcharge,
+        shippingTotal,
+        codAmount: safeCod,
+        grandTotal,
         status: chosenDriver ? 'assigned' : 'pending_assign',
         priority: orderPriority,
         assignedDriverId: chosenDriver ? chosenDriver.uid : '',
@@ -959,10 +1024,25 @@ export const App: React.FC = () => {
   };
 
   const handleDeleteOrder = async (orderId: string) => {
+    if (!user || !currentStaff || !isAdmin) return;
     const path = `orders/${orderId}`;
+    const targetOrder = orders.find((o) => o.id === orderId);
+    const logId = `log_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
     try {
-      await deleteDoc(doc(db, 'orders', orderId));
-      showToast('Đã xóa đơn hàng.');
+      const batch = writeBatch(db);
+      batch.delete(doc(db, 'orders', orderId));
+      batch.set(doc(db, 'auditLogs', logId), {
+        action: 'order_delete',
+        targetType: 'order',
+        targetId: orderId,
+        summary: `Xóa đơn ${targetOrder?.orderCode || orderId} (${targetOrder?.customerName || 'Khách lẻ'})`,
+        actorUid: user.uid,
+        actorName: currentStaff.displayName.slice(0, 80),
+        actorRole: 'admin',
+        createdAt: serverTimestamp(),
+      });
+      await batch.commit();
+      showToast('Đã xóa đơn hàng và ghi nhật ký.');
     } catch (err) {
       handleFirestoreError(err, OperationType.DELETE, path);
     }
@@ -1023,10 +1103,13 @@ export const App: React.FC = () => {
     ordersToSettle: DispatchOrder[],
     note: string
   ) => {
-    if (!user || !currentStaff || ordersToSettle.length === 0) return;
+    if (!user || !currentStaff || !isDispatcherOrAdmin || ordersToSettle.length === 0) return;
     const settlementId = `set_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
-    const totalShippingFee = ordersToSettle.reduce((acc, o) => acc + o.shippingTotal, 0);
-    const totalCodCollected = ordersToSettle.reduce((acc, o) => acc + o.codAmount, 0);
+    const logId = `log_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+    const totalShippingFee = Math.round(
+      ordersToSettle.reduce((acc, o) => acc + o.shippingTotal, 0)
+    );
+    const totalCodCollected = Math.round(ordersToSettle.reduce((acc, o) => acc + o.codAmount, 0));
     const netAmountHandedOver = totalShippingFee + totalCodCollected;
 
     try {
@@ -1049,6 +1132,16 @@ export const App: React.FC = () => {
         settledByName: currentStaff.displayName.slice(0, 80),
         createdAt: serverTimestamp(),
       });
+      batch.set(doc(db, 'auditLogs', logId), {
+        action: 'cod_settlement',
+        targetType: 'settlement',
+        targetId: settlementId,
+        summary: `Chốt sổ COD tài xế ${driverName}: ${ordersToSettle.length} đơn · ${formatVnd(netAmountHandedOver)}`,
+        actorUid: user.uid,
+        actorName: currentStaff.displayName.slice(0, 80),
+        actorRole: currentStaff.role === 'admin' ? 'admin' : 'dispatcher',
+        createdAt: serverTimestamp(),
+      });
       await batch.commit();
       showToast(`Đã chốt sổ COD cho ${driverName} (${formatVnd(netAmountHandedOver)})!`);
     } catch (err) {
@@ -1057,6 +1150,8 @@ export const App: React.FC = () => {
   };
 
   const handleApproveRequest = async (req: AccessRequest, role: 'driver' | 'dispatcher') => {
+    if (!user || !currentStaff || !isAdmin) return;
+    const logId = `log_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
     try {
       const batch = writeBatch(db);
       batch.set(doc(db, 'staff', req.uid), {
@@ -1079,6 +1174,16 @@ export const App: React.FC = () => {
         status: 'approved',
         updatedAt: serverTimestamp(),
       });
+      batch.set(doc(db, 'auditLogs', logId), {
+        action: 'access_approve',
+        targetType: 'accessRequest',
+        targetId: req.uid,
+        summary: `Duyệt ${req.displayName} làm ${role === 'driver' ? 'Tài xế' : 'Tổng đài viên'}`,
+        actorUid: user.uid,
+        actorName: currentStaff.displayName.slice(0, 80),
+        actorRole: 'admin',
+        createdAt: serverTimestamp(),
+      });
       await batch.commit();
       showToast(`Đã duyệt ${req.displayName} vào đội ngũ!`);
     } catch (err) {
@@ -1087,11 +1192,25 @@ export const App: React.FC = () => {
   };
 
   const handleRejectRequest = async (req: AccessRequest) => {
+    if (!user || !currentStaff || !isAdmin) return;
+    const logId = `log_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
     try {
-      await updateDoc(doc(db, 'accessRequests', req.uid), {
+      const batch = writeBatch(db);
+      batch.update(doc(db, 'accessRequests', req.uid), {
         status: 'rejected',
         updatedAt: serverTimestamp(),
       });
+      batch.set(doc(db, 'auditLogs', logId), {
+        action: 'access_reject',
+        targetType: 'accessRequest',
+        targetId: req.uid,
+        summary: `Từ chối đăng ký nhân sự của ${req.displayName}`,
+        actorUid: user.uid,
+        actorName: currentStaff.displayName.slice(0, 80),
+        actorRole: 'admin',
+        createdAt: serverTimestamp(),
+      });
+      await batch.commit();
       showToast(`Đã từ chối yêu cầu của ${req.displayName}.`);
     } catch (err) {
       handleFirestoreError(err, OperationType.UPDATE, `accessRequests/${req.uid}`);
@@ -1099,12 +1218,26 @@ export const App: React.FC = () => {
   };
 
   const handleChangeStaffRole = async (member: StaffMember, nextRole: StaffRole) => {
+    if (!user || !currentStaff || !isAdmin || member.uid === user.uid) return;
+    const logId = `log_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
     try {
-      await updateDoc(doc(db, 'staff', member.uid), {
+      const batch = writeBatch(db);
+      batch.update(doc(db, 'staff', member.uid), {
         role: nextRole,
         updatedAt: serverTimestamp(),
       });
-      showToast(`Đã đổi vai trò ${member.displayName}.`);
+      batch.set(doc(db, 'auditLogs', logId), {
+        action: 'staff_role_change',
+        targetType: 'staff',
+        targetId: member.uid,
+        summary: `Đổi vai trò ${member.displayName}: ${member.role} -> ${nextRole}`,
+        actorUid: user.uid,
+        actorName: currentStaff.displayName.slice(0, 80),
+        actorRole: 'admin',
+        createdAt: serverTimestamp(),
+      });
+      await batch.commit();
+      showToast(`Đã đổi vai trò ${member.displayName} và ghi nhật ký.`);
     } catch (err) {
       handleFirestoreError(err, OperationType.UPDATE, `staff/${member.uid}`);
     }
@@ -1210,9 +1343,18 @@ export const App: React.FC = () => {
     }
   };
 
+  const headerZaloLinks = useMemo(
+    () => buildZaloLinks(pricingConfig.zaloPhone, pricingConfig.zaloGroupUrl),
+    [pricingConfig.zaloPhone, pricingConfig.zaloGroupUrl]
+  );
+
+  const driverZaloLinks = useMemo(
+    () => buildZaloLinks(BRAND_CONTACTS.hotlineDriver),
+    []
+  );
+
   const handleNotifyZaloOpen = () => {
-    const digits = pricingConfig.zaloPhone.replace(/\D/g, '') || '0942624637';
-    showToast(`Đã chép tin & mở Zalo (${digits})!`);
+    showToast(`Đã chép tin & mở Zalo (${headerZaloLinks.formattedDigits})!`);
   };
 
   const handleQuickBook = async (payload: {
@@ -1319,15 +1461,17 @@ export const App: React.FC = () => {
             >
               Dịch vụ & Đặt xe
             </button>
-            <button
-              type="button"
-              onClick={() => setActiveTab('dispatch')}
-              className={`whitespace-nowrap transition-colors ${
-                activeTab === 'dispatch' ? 'font-bold text-[#8bc53f]' : 'hover:text-[#eef5ea]'
-              }`}
-            >
-              Điều phối ({orders.length})
-            </button>
+            {!isDriver && (
+              <button
+                type="button"
+                onClick={() => setActiveTab('dispatch')}
+                className={`whitespace-nowrap transition-colors ${
+                  activeTab === 'dispatch' ? 'font-bold text-[#8bc53f]' : 'hover:text-[#eef5ea]'
+                }`}
+              >
+                Điều phối ({orders.length})
+              </button>
+            )}
             <button
               type="button"
               onClick={() => setActiveTab('driver')}
@@ -1344,7 +1488,7 @@ export const App: React.FC = () => {
                 activeTab === 'cod_staff' ? 'font-bold text-[#8bc53f]' : 'hover:text-[#eef5ea]'
               }`}
             >
-              Đối soát COD
+              {isDriver ? 'COD của tôi' : 'Đối soát COD'}
             </button>
           </nav>
 
@@ -1399,7 +1543,7 @@ export const App: React.FC = () => {
                 </span>
               </div>
               <h1 className="mt-1 text-balance text-xl font-extrabold tracking-tight text-[#eef5ea] sm:text-2xl">
-                Tổng đài điều phối thông minh <span className="text-[#f2c94c]">ANHTRAISHIP</span>
+                Tổng đài điều phối thông minh <span className="text-[#f2c94c]">{BRAND_CONTACTS.brandName}</span>
               </h1>
               <p className="mt-0.5 text-xs text-[#9cb496] sm:text-sm">
                 Mua hộ · Nạp hộ · Liên kết cửa hàng/Đồ ăn · Ship nhanh &amp; Lái xe hộ 24/7 · Soi hàng AI · Đối soát COD
@@ -1414,21 +1558,21 @@ export const App: React.FC = () => {
                 </a>
                 <span className="text-white/20" aria-hidden="true">·</span>
                 <a
-                  href={`https://zalo.me/${BRAND_CONTACTS.dispatchZalo}`}
+                  href={headerZaloLinks.directChatUrl}
                   target="_blank"
                   rel="noopener noreferrer"
                   className="font-bold text-[#8bc53f] tabular-nums hover:underline"
                 >
-                  Zalo: {BRAND_CONTACTS.dispatchZalo}
+                  Zalo: {headerZaloLinks.formattedDigits}
                 </a>
                 <span className="text-white/20" aria-hidden="true">·</span>
                 <a
-                  href={`https://zalo.me/${BRAND_CONTACTS.hotlineDriver}`}
+                  href={driverZaloLinks.directChatUrl}
                   target="_blank"
                   rel="noopener noreferrer"
                   className="font-semibold text-[#cde0c8] tabular-nums hover:text-[#eef5ea] hover:underline"
                 >
-                  Lái xe hộ: {BRAND_CONTACTS.hotlineDriverFormatted}
+                  Lái xe hộ: {driverZaloLinks.formattedDigits}
                 </a>
                 <span className="text-white/20" aria-hidden="true">·</span>
                 <a
@@ -1470,9 +1614,11 @@ export const App: React.FC = () => {
             [
               { id: 'create', label: 'Tạo đơn & AI' },
               { id: 'showcase', label: 'Dịch vụ & Đặt xe' },
-              { id: 'dispatch', label: `Điều phối (${orders.length})` },
+              ...(!isDriver
+                ? [{ id: 'dispatch' as WorkspaceTab, label: `Điều phối (${orders.length})` }]
+                : []),
               { id: 'driver', label: 'Tài xế' },
-              { id: 'cod_staff', label: 'Đối soát COD' },
+              { id: 'cod_staff', label: isDriver ? 'COD của tôi' : 'Đối soát COD' },
             ] as Array<{ id: WorkspaceTab; label: string }>
           ).map((t) => (
             <button
@@ -1642,12 +1788,14 @@ export const App: React.FC = () => {
         {activeTab === 'cod_staff' && user && currentStaff && (
           <CodAndStaffPanel
             isAdmin={isAdmin}
+            isDriverOnly={isDriver}
             canSettleCod={isDispatcherOrAdmin}
             currentUid={currentStaff.uid}
-            orders={orders}
+            orders={isDriver ? myOrdersForDisplay : orders}
             settlements={settlements}
-            staffList={staffList}
-            accessRequests={accessRequests}
+            staffList={isDispatcherOrAdmin ? staffList : []}
+            accessRequests={isAdmin ? accessRequests : []}
+            auditLogs={isAdmin ? auditLogs : []}
             onSettleDriverCod={handleSettleDriverCod}
             onApproveRequest={handleApproveRequest}
             onRejectRequest={handleRejectRequest}
