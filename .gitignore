@@ -6,3 +6,9 @@ coverage/
 *.log
 .env*
 !.env.example
+
+*.keystore
+
+keystore_base64.txt
+
+android/app/upload-keystore.keystore

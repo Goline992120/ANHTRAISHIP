@@ -1,0 +1,29 @@
+﻿plugins { id 'com.android.application' }
+android {
+    namespace "com.hungdecor.anhtraiship"
+    compileSdk 35
+    defaultConfig {
+        applicationId "com.hungdecor.anhtraiship"
+        minSdk 24
+        targetSdk 35
+        versionCode 1
+        versionName "1.0.0"
+    }
+    signingConfigs {
+        release {
+            def ks = file("upload-keystore.keystore")
+            if (ks.exists()) {
+                storeFile ks
+                storePassword System.getenv("ORG_GRADLE_PROJECT_STORE_PASSWORD") ?: ""
+                keyAlias System.getenv("ORG_GRADLE_PROJECT_KEY_ALIAS") ?: "upload"
+                keyPassword System.getenv("ORG_GRADLE_PROJECT_KEY_PASSWORD") ?: ""
+            }
+        }
+    }
+    buildTypes {
+        release {
+            minifyEnabled false
+            signingConfig signingConfigs.release
+        }
+    }
+}
