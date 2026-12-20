@@ -1,4 +1,7 @@
 plugins { id 'com.android.application' }
+
+def configuredVersionCode = (System.getenv("ANDROID_VERSION_CODE") ?: "1").toInteger()
+
 android {
     namespace "com.hungdecor.anhtraiship"
     compileSdk 35
@@ -6,12 +9,13 @@ android {
         applicationId "com.hungdecor.anhtraiship"
         minSdk 24
         targetSdk 35
-        versionCode 1
+        versionCode configuredVersionCode
         versionName "1.0.0"
     }
     signingConfigs {
         release {
-            def ks = file("upload-keystore.keystore")
+            def keystorePath = System.getenv("ORG_GRADLE_PROJECT_KEYSTORE_PATH")
+            def ks = file(keystorePath ?: "upload-keystore.keystore")
             if (ks.exists()) {
                 def storePasswordEnv = System.getenv("ORG_GRADLE_PROJECT_STORE_PASSWORD")
                 def keyAliasEnv = System.getenv("ORG_GRADLE_PROJECT_KEY_ALIAS")

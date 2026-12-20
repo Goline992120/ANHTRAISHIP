@@ -2,6 +2,16 @@ name: Build iOS TestFlight
 
 on:
   workflow_dispatch:
+    inputs:
+      upload_testflight:
+        description: Upload the exported IPA to TestFlight
+        required: false
+        type: boolean
+        default: false
+
+concurrency:
+  group: ios-testflight-${{ github.ref }}
+  cancel-in-progress: true
 
 permissions:
   contents: read
@@ -12,76 +22,107 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Check App Store Connect inputs
-        id: check-inputs
+      - name: Validate App Store Connect credentials
         env:
           APPSTORE_ISSUER_ID: ${{ secrets.APPSTORE_ISSUER_ID }}
           APPSTORE_KEY_ID: ${{ secrets.APPSTORE_KEY_ID }}
           APPSTORE_API_PRIVATE_KEY: ${{ secrets.APPSTORE_API_PRIVATE_KEY }}
           APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
         run: |
-          if [ -z "${APPSTORE_ISSUER_ID:-}" ] || [ -z "${APPSTORE_KEY_ID:-}" ] || [ -z "${APPSTORE_API_PRIVATE_KEY:-}" ] || [ -z "${APPLE_TEAM_ID:-}" ]; then
-            echo "::warning::Missing one or more of APPSTORE_ISSUER_ID, APPSTORE_KEY_ID, APPSTORE_API_PRIVATE_KEY, APPLE_TEAM_ID; skipping TestFlight build."
-            echo "configured=false" >> "$GITHUB_OUTPUT"
-            exit 0
+          missing=()
+          [ -n "${APPSTORE_ISSUER_ID:-}" ] || missing+=(APPSTORE_ISSUER_ID)
+          [ -n "${APPSTORE_KEY_ID:-}" ] || missing+=(APPSTORE_KEY_ID)
+          [ -n "${APPSTORE_API_PRIVATE_KEY:-}" ] || missing+=(APPSTORE_API_PRIVATE_KEY)
+          [ -n "${APPLE_TEAM_ID:-}" ] || missing+=(APPLE_TEAM_ID)
+          if [ "${#missing[@]}" -gt 0 ]; then
+            echo "::error::Missing required App Store Connect secrets: ${missing[*]}. Configure all four repository or environment secrets before running this workflow."
+            exit 1
           fi
-          echo "configured=true" >> "$GITHUB_OUTPUT"
 
       - name: Set up Node.js
-        if: steps.check-inputs.outputs.configured == 'true'
         uses: actions/setup-node@v4
         with:
           node-version: '22'
 
       - name: Install Capacitor and app dependencies
-        if: steps.check-inputs.outputs.configured == 'true'
         run: npm install --no-save --no-package-lock @capacitor/cli@7 @capacitor/core@7 @capacitor/ios@7
 
       - name: Build web app
-        if: steps.check-inputs.outputs.configured == 'true'
         run: npm run build
 
       - name: Initialize and sync Capacitor iOS
-        if: steps.check-inputs.outputs.configured == 'true'
         run: |
           npx cap add ios
           npx cap sync ios
 
-      - name: Prepare App Store Connect API key
-        if: steps.check-inputs.outputs.configured == 'true'
+      - name: Archive and export signed IPA
         env:
           APPSTORE_ISSUER_ID: ${{ secrets.APPSTORE_ISSUER_ID }}
           APPSTORE_KEY_ID: ${{ secrets.APPSTORE_KEY_ID }}
           APPSTORE_API_PRIVATE_KEY: ${{ secrets.APPSTORE_API_PRIVATE_KEY }}
           APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
         run: |
-          mkdir -p "$RUNNER_TEMP/private_keys"
-          printf '%s' "$APPSTORE_API_PRIVATE_KEY" > "$RUNNER_TEMP/private_keys/AuthKey_${APPSTORE_KEY_ID}.p8"
-          chmod 600 "$RUNNER_TEMP/private_keys/AuthKey_${APPSTORE_KEY_ID}.p8"
-          echo "APPSTORE_KEY_PATH=$RUNNER_TEMP/private_keys/AuthKey_${APPSTORE_KEY_ID}.p8" >> "$GITHUB_ENV"
+          set -euo pipefail
+          KEYCHAIN_PATH="$RUNNER_TEMP/ios-signing-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT.keychain-db"
+          KEYCHAIN_PASSWORD="$(openssl rand -hex 32)"
+          PRIVATE_KEY_DIR="$RUNNER_TEMP/appstore-private-key"
+          API_KEY_PATH="$PRIVATE_KEY_DIR/AuthKey_${APPSTORE_KEY_ID}.p8"
+          PROFILE_DIR="$HOME/Library/MobileDevice/Provisioning Profiles"
+          PROFILE_MARKER="$RUNNER_TEMP/provisioning-profiles-before-build"
+          EXPORT_OPTIONS="$RUNNER_TEMP/ExportOptions.plist"
+          ARCHIVE_PATH="$RUNNER_TEMP/AnhTraiShip.xcarchive"
+          EXPORT_PATH="$RUNNER_TEMP/export"
+          mkdir -p "$PRIVATE_KEY_DIR" "$PROFILE_DIR"
+          touch "$PROFILE_MARKER"
+          ORIGINAL_KEYCHAINS="$(security list-keychains -d user | sed 's/^[[:space:]]*//; s/"//g')"
+          ORIGINAL_DEFAULT_KEYCHAIN="$(security default-keychain -d user | sed 's/^[[:space:]]*//; s/"//g')"
 
-      - name: Archive and export signed IPA
-        if: steps.check-inputs.outputs.configured == 'true'
-        env:
-          APPSTORE_ISSUER_ID: ${{ secrets.APPSTORE_ISSUER_ID }}
-          APPSTORE_KEY_ID: ${{ secrets.APPSTORE_KEY_ID }}
-          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
-        run: |
+          cleanup() {
+            status=$?
+            trap - EXIT
+            if [ -d "$PROFILE_DIR" ]; then
+              if ! find "$PROFILE_DIR" -type f -newer "$PROFILE_MARKER" -exec rm -f {} +; then
+                echo "::warning::Could not remove all provisioning profiles created during this run."
+              fi
+            fi
+            if [ -n "$ORIGINAL_KEYCHAINS" ]; then
+              security list-keychains -d user -s $ORIGINAL_KEYCHAINS || echo "::warning::Could not restore the original keychain search list."
+            fi
+            if [ -n "$ORIGINAL_DEFAULT_KEYCHAIN" ]; then
+              security default-keychain -d user -s "$ORIGINAL_DEFAULT_KEYCHAIN" || echo "::warning::Could not restore the original default keychain."
+            fi
+            if [ -e "$KEYCHAIN_PATH" ]; then
+              security delete-keychain "$KEYCHAIN_PATH" || echo "::warning::Could not delete the temporary signing keychain."
+            fi
+            rm -f "$API_KEY_PATH" "$PROFILE_MARKER" "$EXPORT_OPTIONS"
+            rmdir "$PRIVATE_KEY_DIR" 2>/dev/null || true
+            exit "$status"
+          }
+          trap cleanup EXIT
+
+          printf '%s' "$APPSTORE_API_PRIVATE_KEY" > "$API_KEY_PATH"
+          chmod 600 "$API_KEY_PATH"
+          security create-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN_PATH"
+          security set-keychain-settings -lut 21600 "$KEYCHAIN_PATH"
+          security unlock-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN_PATH"
+          security list-keychains -d user -s "$KEYCHAIN_PATH"
+          security default-keychain -d user -s "$KEYCHAIN_PATH"
+
           xcodebuild \
             -workspace ios/App/App.xcworkspace \
             -scheme App \
             -configuration Release \
             -destination 'generic/platform=iOS' \
-            -archivePath "$RUNNER_TEMP/AnhTraiShip.xcarchive" \
+            -archivePath "$ARCHIVE_PATH" \
             -allowProvisioningUpdates \
-            -authenticationKeyPath "$APPSTORE_KEY_PATH" \
+            -authenticationKeyPath "$API_KEY_PATH" \
             -authenticationKeyID "$APPSTORE_KEY_ID" \
             -authenticationKeyIssuerID "$APPSTORE_ISSUER_ID" \
             DEVELOPMENT_TEAM="$APPLE_TEAM_ID" \
             CODE_SIGN_STYLE=Automatic \
             archive
 
-          cat > "$RUNNER_TEMP/ExportOptions.plist" <<EOF
+          cat > "$EXPORT_OPTIONS" <<EOF
           <?xml version="1.0" encoding="UTF-8"?>
           <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
           <plist version="1.0">
@@ -98,26 +139,22 @@ jobs:
 
           xcodebuild \
             -exportArchive \
-            -archivePath "$RUNNER_TEMP/AnhTraiShip.xcarchive" \
-            -exportOptionsPlist "$RUNNER_TEMP/ExportOptions.plist" \
-            -exportPath "$RUNNER_TEMP/export" \
+            -archivePath "$ARCHIVE_PATH" \
+            -exportOptionsPlist "$EXPORT_OPTIONS" \
+            -exportPath "$EXPORT_PATH" \
             -allowProvisioningUpdates \
-            -authenticationKeyPath "$APPSTORE_KEY_PATH" \
+            -authenticationKeyPath "$API_KEY_PATH" \
             -authenticationKeyID "$APPSTORE_KEY_ID" \
             -authenticationKeyIssuerID "$APPSTORE_ISSUER_ID"
 
-      - name: Locate exported IPA
-        if: steps.check-inputs.outputs.configured == 'true'
-        run: |
-          ipa_path="$(find "$RUNNER_TEMP/export" -maxdepth 1 -name '*.ipa' -print -quit)"
-          if [ -z "$ipa_path" ]; then
-            echo "::error::Xcode did not export an IPA file."
+          IPA_PATH="$(find "$EXPORT_PATH" -maxdepth 1 -name '*.ipa' -print -quit)"
+          if [ -z "$IPA_PATH" ] || [ ! -s "$IPA_PATH" ]; then
+            echo "::error::Xcode did not export a non-empty IPA file."
             exit 1
           fi
-          echo "IPA_PATH=$ipa_path" >> "$GITHUB_ENV"
+          echo "IPA_PATH=$IPA_PATH" >> "$GITHUB_ENV"
 
       - name: Upload IPA artifact
-        if: steps.check-inputs.outputs.configured == 'true'
         uses: actions/upload-artifact@v4
         with:
           name: anhtraiship-ios-ipa
@@ -125,7 +162,7 @@ jobs:
           if-no-files-found: error
 
       - name: Upload build to TestFlight
-        if: steps.check-inputs.outputs.configured == 'true'
+        if: inputs.upload_testflight
         uses: apple-actions/upload-testflight-build@v5
         with:
           app-path: ${{ env.IPA_PATH }}

@@ -8,6 +8,10 @@ coverage/
 !.env.example
 
 *.keystore
+*.jks
+*.p8
+*.mobileprovision
+local.properties
 
 keystore_base64.txt
 
