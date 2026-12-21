@@ -29,13 +29,14 @@ jobs:
           APPSTORE_API_PRIVATE_KEY: ${{ secrets.APPSTORE_API_PRIVATE_KEY }}
           APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
         run: |
+          set -euo pipefail
           missing=()
           [ -n "${APPSTORE_ISSUER_ID:-}" ] || missing+=(APPSTORE_ISSUER_ID)
           [ -n "${APPSTORE_KEY_ID:-}" ] || missing+=(APPSTORE_KEY_ID)
           [ -n "${APPSTORE_API_PRIVATE_KEY:-}" ] || missing+=(APPSTORE_API_PRIVATE_KEY)
           [ -n "${APPLE_TEAM_ID:-}" ] || missing+=(APPLE_TEAM_ID)
           if [ "${#missing[@]}" -gt 0 ]; then
-            echo "::error::Missing required App Store Connect secrets: ${missing[*]}. Configure all four repository or environment secrets before running this workflow."
+            echo "::error::Missing required App Store Connect secrets: ${missing[*]}."
             exit 1
           fi
 
@@ -43,16 +44,27 @@ jobs:
         uses: actions/setup-node@v4
         with:
           node-version: '22'
+          cache: 'npm'
 
-      - name: Install Capacitor and app dependencies
-        run: npm install --no-save --no-package-lock @capacitor/cli@7 @capacitor/core@7 @capacitor/ios@7
+      - name: Install dependencies
+        run: |
+          set -euo pipefail
+          if [ -f package-lock.json ]; then
+            npm ci
+          else
+            npm install
+          fi
+          npm install --no-save --no-package-lock @capacitor/cli@7 @capacitor/core@7 @capacitor/ios@7
 
       - name: Build web app
         run: npm run build
 
       - name: Initialize and sync Capacitor iOS
         run: |
-          npx cap add ios
+          set -euo pipefail
+          if [ ! -d ios/App ]; then
+            npx cap add ios
+          fi
           npx cap sync ios
 
       - name: Archive and export signed IPA
@@ -61,12 +73,15 @@ jobs:
           APPSTORE_KEY_ID: ${{ secrets.APPSTORE_KEY_ID }}
           APPSTORE_API_PRIVATE_KEY: ${{ secrets.APPSTORE_API_PRIVATE_KEY }}
           APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          IOS_CERT_P12_BASE64: ${{ secrets.IOS_CERT_P12_BASE64 }}
+          IOS_CERT_PASSWORD: ${{ secrets.IOS_CERT_PASSWORD }}
         run: |
           set -euo pipefail
           KEYCHAIN_PATH="$RUNNER_TEMP/ios-signing-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT.keychain-db"
           KEYCHAIN_PASSWORD="$(openssl rand -hex 32)"
           PRIVATE_KEY_DIR="$RUNNER_TEMP/appstore-private-key"
           API_KEY_PATH="$PRIVATE_KEY_DIR/AuthKey_${APPSTORE_KEY_ID}.p8"
+          P12_PATH="$RUNNER_TEMP/cert.p12"
           PROFILE_DIR="$HOME/Library/MobileDevice/Provisioning Profiles"
           PROFILE_MARKER="$RUNNER_TEMP/provisioning-profiles-before-build"
           EXPORT_OPTIONS="$RUNNER_TEMP/ExportOptions.plist"
@@ -74,27 +89,15 @@ jobs:
           EXPORT_PATH="$RUNNER_TEMP/export"
           mkdir -p "$PRIVATE_KEY_DIR" "$PROFILE_DIR"
           touch "$PROFILE_MARKER"
-          ORIGINAL_KEYCHAINS="$(security list-keychains -d user | sed 's/^[[:space:]]*//; s/"//g')"
-          ORIGINAL_DEFAULT_KEYCHAIN="$(security default-keychain -d user | sed 's/^[[:space:]]*//; s/"//g')"
 
           cleanup() {
             status=$?
             trap - EXIT
-            if [ -d "$PROFILE_DIR" ]; then
-              if ! find "$PROFILE_DIR" -type f -newer "$PROFILE_MARKER" -exec rm -f {} +; then
-                echo "::warning::Could not remove all provisioning profiles created during this run."
-              fi
-            fi
-            if [ -n "$ORIGINAL_KEYCHAINS" ]; then
-              security list-keychains -d user -s $ORIGINAL_KEYCHAINS || echo "::warning::Could not restore the original keychain search list."
-            fi
-            if [ -n "$ORIGINAL_DEFAULT_KEYCHAIN" ]; then
-              security default-keychain -d user -s "$ORIGINAL_DEFAULT_KEYCHAIN" || echo "::warning::Could not restore the original default keychain."
-            fi
+            find "$PROFILE_DIR" -type f -newer "$PROFILE_MARKER" -exec rm -f {} + 2>/dev/null || true
             if [ -e "$KEYCHAIN_PATH" ]; then
-              security delete-keychain "$KEYCHAIN_PATH" || echo "::warning::Could not delete the temporary signing keychain."
+              security delete-keychain "$KEYCHAIN_PATH" 2>/dev/null || true
             fi
-            rm -f "$API_KEY_PATH" "$PROFILE_MARKER" "$EXPORT_OPTIONS"
+            rm -f "$API_KEY_PATH" "$P12_PATH" "$PROFILE_MARKER" "$EXPORT_OPTIONS"
             rmdir "$PRIVATE_KEY_DIR" 2>/dev/null || true
             exit "$status"
           }
@@ -102,11 +105,18 @@ jobs:
 
           printf '%s' "$APPSTORE_API_PRIVATE_KEY" > "$API_KEY_PATH"
           chmod 600 "$API_KEY_PATH"
+
           security create-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN_PATH"
           security set-keychain-settings -lut 21600 "$KEYCHAIN_PATH"
           security unlock-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN_PATH"
-          security list-keychains -d user -s "$KEYCHAIN_PATH"
+          security list-keychains -d user -s "$KEYCHAIN_PATH" login.keychain-db
           security default-keychain -d user -s "$KEYCHAIN_PATH"
+
+          if [ -n "${IOS_CERT_P12_BASE64:-}" ] && [ -n "${IOS_CERT_PASSWORD:-}" ]; then
+            printf '%s' "$IOS_CERT_P12_BASE64" | tr -d '\r\n ' | base64 --decode > "$P12_PATH"
+            security import "$P12_PATH" -k "$KEYCHAIN_PATH" -P "$IOS_CERT_PASSWORD" -T /usr/bin/codesign -T /usr/bin/security
+            security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$KEYCHAIN_PASSWORD" "$KEYCHAIN_PATH" >/dev/null
+          fi
 
           xcodebuild \
             -workspace ios/App/App.xcworkspace \
