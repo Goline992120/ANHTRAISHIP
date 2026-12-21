@@ -39,13 +39,14 @@ jobs:
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
           VERSION_CODE_OVERRIDE: ${{ inputs.version_code }}
         run: |
+          set -euo pipefail
           missing=()
           [ -n "${KEYSTORE_BASE64:-}" ] || missing+=(KEYSTORE_BASE64)
           [ -n "${STORE_PASSWORD:-}" ] || missing+=(STORE_PASSWORD)
           [ -n "${KEY_ALIAS:-}" ] || missing+=(KEY_ALIAS)
           [ -n "${KEY_PASSWORD:-}" ] || missing+=(KEY_PASSWORD)
           if [ "${#missing[@]}" -gt 0 ]; then
-            echo "::error::Missing required Android release secrets: ${missing[*]}. Configure all four repository or environment secrets before running this workflow."
+            echo "::error::Missing required Android release secrets: ${missing[*]}."
             exit 1
           fi
 
@@ -61,7 +62,6 @@ jobs:
         with:
           java-version: '17'
           distribution: temurin
-          cache: gradle
 
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v6
@@ -75,8 +75,12 @@ jobs:
           ORG_GRADLE_PROJECT_STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
           ORG_GRADLE_PROJECT_KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
           ORG_GRADLE_PROJECT_KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+          ORG_GRADLE_PROJECT_VERSION_CODE: ${{ env.ANDROID_VERSION_CODE }}
+          ANDROID_VERSION_CODE: ${{ env.ANDROID_VERSION_CODE }}
         run: |
           set -euo pipefail
+          chmod +x ./gradlew
+
           KEYSTORE_PATH="$RUNNER_TEMP/upload-keystore-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT.keystore"
           trap 'rm -f "$KEYSTORE_PATH"' EXIT
 
@@ -93,18 +97,13 @@ jobs:
           fi
           sha256sum "$AAB_PATH" > "$AAB_PATH.sha256"
 
-      - name: Upload app-release-aab
+      - name: Upload app-release-aab and checksum
         uses: actions/upload-artifact@v4
         with:
           name: app-release-aab
-          path: android/app/build/outputs/bundle/release/app-release.aab
-          if-no-files-found: error
-
-      - name: Upload AAB checksum
-        uses: actions/upload-artifact@v4
-        with:
-          name: app-release-aab-sha256
-          path: android/app/build/outputs/bundle/release/app-release.aab.sha256
+          path: |
+            android/app/build/outputs/bundle/release/app-release.aab
+            android/app/build/outputs/bundle/release/app-release.aab.sha256
           if-no-files-found: error
 
       - name: Check optional Google Play credentials
